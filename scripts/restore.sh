@@ -1,136 +1,53 @@
 #!/bin/bash
-# NodeLoom Database Restore Script
-# Usage: ./scripts/restore.sh <backup_file>
+# Replaces the NodeLoom database with a backup.
+# Usage: ./scripts/restore.sh <backup file> [--keep-stopped]
+# NodeLoom starts again afterwards and brings an older backup up to its own version. To go back to an
+# older version instead, use --keep-stopped and then start that version (see docs/upgrading.md).
+set -euo pipefail
+. "$(dirname "$0")/common.sh"
 
-set -e
+FILE="${1:-}"
+[ -n "$FILE" ] || die "Usage: ./scripts/restore.sh <backup file>"
+[ -f "$FILE" ] || die "There is no file $FILE."
+gzip -t "$FILE" || die "$FILE is damaged."
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+echo "This replaces everything in the NodeLoom database with $FILE."
+read -r -p "Type yes to continue: " ANSWER
+[ "$ANSWER" = yes ] || { echo "Nothing was changed."; exit 0; }
 
-log_info() {
-    echo -e "${GREEN}[INFO]${NC} $1"
-}
+mkdir -p backups
+SAFETY="backups/before_restore_$(date +%Y%m%d_%H%M%S).sql.gz"
+save_database "$SAFETY"
+echo "Saved the current database to $SAFETY"
 
-log_warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1"
-}
-
-log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
-
-# Check arguments
-if [ -z "$1" ]; then
-    log_error "Usage: ./scripts/restore.sh <backup_file>"
-    echo ""
-    echo "Available backups:"
-    ls -lh ./backups/nodeloom_*.sql.gz 2>/dev/null || echo "  No backups found in ./backups/"
-    exit 1
-fi
-
-BACKUP_FILE="$1"
-
-# Check if backup file exists
-if [ ! -f "$BACKUP_FILE" ]; then
-    log_error "Backup file not found: $BACKUP_FILE"
-    exit 1
-fi
-
-log_warn "⚠️  WARNING: This will OVERWRITE the current database!"
-log_warn "Backup file: $BACKUP_FILE"
-echo ""
-read -p "Are you sure you want to continue? (yes/no): " CONFIRM
-
-if [ "$CONFIRM" != "yes" ]; then
-    log_info "Restore cancelled."
-    exit 0
-fi
-
-# Detect deployment type
-if command -v docker-compose &> /dev/null && docker-compose ps &> /dev/null; then
-    DEPLOYMENT_TYPE="docker-compose"
-elif command -v kubectl &> /dev/null && kubectl get namespace nodeloom &> /dev/null 2>&1; then
-    DEPLOYMENT_TYPE="kubernetes"
+if [ "$INSTALLED_WITH" = docker ]; then
+    docker stop nodeloom-backend >/dev/null
+    start_app() { docker start nodeloom-backend >/dev/null; }
 else
-    log_error "Could not detect deployment type. Ensure docker-compose or kubectl is configured."
-    exit 1
+    BACKEND=$(kubectl get deployments -n "$NAMESPACE" -o name | grep -E '/(.*-)?backend$' | head -1)
+    REPLICAS=$(kubectl get -n "$NAMESPACE" "$BACKEND" -o jsonpath='{.spec.replicas}')
+    kubectl scale -n "$NAMESPACE" "$BACKEND" --replicas=0
+    kubectl rollout status -n "$NAMESPACE" "$BACKEND" --timeout=180s
+    start_app() { kubectl scale -n "$NAMESPACE" "$BACKEND" --replicas="$REPLICAS"; }
 fi
 
-log_info "Detected deployment type: $DEPLOYMENT_TYPE"
-
-# Create a backup of current state before restore
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-SAFETY_BACKUP="./backups/pre_restore_${TIMESTAMP}.sql.gz"
-mkdir -p ./backups
-
-log_info "Creating safety backup before restore..."
-
-if [ "$DEPLOYMENT_TYPE" == "docker-compose" ]; then
-    docker-compose exec -T postgres pg_dump -U nodeloom nodeloom | gzip > "$SAFETY_BACKUP"
-    log_info "Safety backup created: $SAFETY_BACKUP"
-
-    log_info "Stopping application services..."
-    docker-compose stop backend frontend
-
-    log_info "Restoring database..."
-    gunzip -c "$BACKUP_FILE" | docker-compose exec -T postgres psql -U nodeloom nodeloom
-
-    if [ $? -eq 0 ]; then
-        log_info "Database restored successfully!"
+# Into a new, empty database first. The old one is only replaced when everything was read.
+if gunzip -c "$FILE" | in_database '
+    set -e
+    PGOPTIONS="-c client_min_messages=warning" dropdb -U "$POSTGRES_USER" --if-exists nodeloom_restore
+    createdb -U "$POSTGRES_USER" -T template0 nodeloom_restore
+    psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d nodeloom_restore >/dev/null
+    psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres >/dev/null <<SQL
+DROP DATABASE "$POSTGRES_DB" WITH (FORCE);
+ALTER DATABASE nodeloom_restore RENAME TO "$POSTGRES_DB";
+SQL'; then
+    if [ "${2:-}" = --keep-stopped ]; then
+        echo "Restored. The backend is still stopped."
     else
-        log_error "Restore failed! You can restore the safety backup:"
-        echo "  ./scripts/restore.sh $SAFETY_BACKUP"
-        exit 1
+        start_app
+        echo "Restored. NodeLoom is starting."
     fi
-
-    log_info "Starting application services..."
-    docker-compose start backend frontend
-
-elif [ "$DEPLOYMENT_TYPE" == "kubernetes" ]; then
-    PG_POD=$(kubectl get pods -n nodeloom -l app=postgres -o jsonpath='{.items[0].metadata.name}')
-
-    if [ -z "$PG_POD" ]; then
-        log_error "Could not find PostgreSQL pod"
-        exit 1
-    fi
-
-    kubectl exec -n nodeloom "$PG_POD" -- pg_dump -U nodeloom nodeloom | gzip > "$SAFETY_BACKUP"
-    log_info "Safety backup created: $SAFETY_BACKUP"
-
-    log_info "Scaling down application..."
-    kubectl scale deployment backend -n nodeloom --replicas=0
-    kubectl scale deployment frontend -n nodeloom --replicas=0
-
-    log_info "Waiting for pods to terminate..."
-    sleep 10
-
-    log_info "Restoring database..."
-    gunzip -c "$BACKUP_FILE" | kubectl exec -i -n nodeloom "$PG_POD" -- psql -U nodeloom nodeloom
-
-    if [ $? -eq 0 ]; then
-        log_info "Database restored successfully!"
-    else
-        log_error "Restore failed! You can restore the safety backup:"
-        echo "  ./scripts/restore.sh $SAFETY_BACKUP"
-        exit 1
-    fi
-
-    log_info "Scaling up application..."
-    kubectl scale deployment backend -n nodeloom --replicas=2
-    kubectl scale deployment frontend -n nodeloom --replicas=2
-
-    log_info "Waiting for pods to be ready..."
-    kubectl wait --for=condition=ready pod -l app.kubernetes.io/component=backend -n nodeloom --timeout=120s
-fi
-
-log_info "Restore completed successfully!"
-echo ""
-echo "Verify the application is working:"
-if [ "$DEPLOYMENT_TYPE" == "docker-compose" ]; then
-    echo "  curl http://localhost:8080/actuator/health"
 else
-    echo "  kubectl get pods -n nodeloom"
+    start_app
+    die "The backup could not be read. The database is unchanged. If it is missing, restore $SAFETY."
 fi

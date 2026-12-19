@@ -1,0 +1,12 @@
+# Made-up values, only for tests/validate.sh
+ingress: {host: nodeloom.example.com}
+postgresql: {auth: {password: test-only}}
+redis: {auth: {password: test-only}}
+config: {MACHINE_ID: test-only}
+secrets:
+  NODELOOM_LICENSE_KEY: NL-TEST0-TEST0-TEST0-TEST0
+  APP_ENCRYPTION_KEY: test-only
+  JWT_SECRET: test-only
+  ADMIN_API_KEY: test-only
+  ADMIN_EMAIL: test@example.com
+  ADMIN_PASSWORD: test-only

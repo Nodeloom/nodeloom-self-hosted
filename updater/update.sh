@@ -13,6 +13,7 @@ set -euo pipefail
 #   - Shared volume at /updates
 #   - Compose file mounted at /compose/docker-compose.yml
 #   - .env file mounted at /compose/.env
+#   - COMPOSE_PROJECT_NAME, so that it updates the running containers instead of creating new ones
 
 UPDATES_DIR="/updates"
 REQUEST_FILE="${UPDATES_DIR}/update-request.json"
@@ -49,7 +50,7 @@ while true; do
         TARGET_VERSION=$(jq -r '.targetVersion // empty' "${REQUEST_FILE}" 2>/dev/null || true)
 
         if [ -z "${TARGET_VERSION}" ]; then
-            log "ERROR: Invalid request file — missing targetVersion"
+            log "ERROR: Invalid request file, missing targetVersion"
             write_status "FAILED" "Invalid update request"
             rm -f "${REQUEST_FILE}"
             sleep 5
@@ -94,14 +95,28 @@ while true; do
         log "Images pulled successfully"
         write_status "RESTARTING" "Restarting services with version ${TARGET_VERSION}"
 
-        # Update .env with new version
-        # Update .env with new version (both backend and frontend use NODELOOM_VERSION)
+        # Keep a copy of the database: an update can change it in a way that can't be undone
+        BACKUP_FILE="${UPDATES_DIR}/before-${TARGET_VERSION}-$(date -u +%Y%m%d%H%M%S).sql.gz"
+        log "Saving a copy of the database to ${BACKUP_FILE}"
+        if ! docker exec nodeloom-postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "${BACKUP_FILE}"; then
+            log "ERROR: Could not save the database, so nothing was changed"
+            rm -f "${BACKUP_FILE}"
+            write_status "FAILED" "Could not save the database before the update. Nothing was changed"
+            rm -f "${REQUEST_FILE}"
+            sleep 5
+            continue
+        fi
+        chmod 600 "${BACKUP_FILE}"
+        # Keep the last three
+        ls -1t "${UPDATES_DIR}"/before-*.sql.gz | tail -n +4 | xargs -r rm -f
+
+        # .env is mounted as a single file, so it has to be written in place
         if [ -f "${ENV_FILE}" ]; then
-            if grep -q '^NODELOOM_VERSION=' "${ENV_FILE}"; then
-                sed -i "s/^NODELOOM_VERSION=.*/NODELOOM_VERSION=${TARGET_VERSION}/" "${ENV_FILE}"
-            else
-                echo "NODELOOM_VERSION=${TARGET_VERSION}" >> "${ENV_FILE}"
+            NEW_ENV=$(sed "s/^NODELOOM_VERSION=.*/NODELOOM_VERSION=${TARGET_VERSION}/" "${ENV_FILE}")
+            if ! grep -q '^NODELOOM_VERSION=' "${ENV_FILE}"; then
+                NEW_ENV="${NEW_ENV}"$'\n'"NODELOOM_VERSION=${TARGET_VERSION}"
             fi
+            printf '%s\n' "${NEW_ENV}" > "${ENV_FILE}"
         fi
 
         # Recreate backend and frontend containers with new images

@@ -1,59 +1,70 @@
+# Settings of the backend. docs/configuration.md explains them.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: nodeloom-config
   namespace: nodeloom
 data:
-  # Database
-  POSTGRES_DB: "nodeloom"
-  POSTGRES_USER: "nodeloom"
+  # Change these three to your own address. Web app, API and key firewall share it.
+  APP_BASE_URL: "https://nodeloom.yourdomain.com"
+  APP_FRONTEND_URL: "https://nodeloom.yourdomain.com"
+  APP_CORS_ALLOWED_ORIGINS: "https://nodeloom.yourdomain.com"
+  APP_COOKIE_SECURE: "true"
 
-  # Spring settings
-  SPRING_PROFILES_ACTIVE: "production"
-  SERVER_PORT: "8080"
+  # Any fixed value, the same for all copies of the backend. It tells the license server that this
+  # is one installation, so never change it. Create with: openssl rand -hex 16
+  MACHINE_ID: "CHANGE_ME"
 
-  # Redis
-  SPRING_REDIS_HOST: "redis"
-  SPRING_REDIS_PORT: "6379"
-
-  # Self-hosted mode
+  # License
   DEPLOYMENT_MODE: "SELF_HOSTED"
   LICENSE_VALIDATION_ENABLED: "true"
+  LICENSE_SIGNING_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn5KKe59w7+et/xy0TZrJ6OCGg152Do10rm4tMxjDxEb2AgWQqldnAjwydda577JZSeNq3bxFiXn7yuIosQfKpB4KRtgyhb3b3ewsq0udttVMxTpfMINn0wnWsZXI+M6bzyuIPpLCTNLyyHH3DvFSwT1Ocxq2W276fSkRxkymRy6L9l3DBguwSo8HkNDqoV40QCAjdWpzzqN/Y1dBgfczMnC76UUQDhC7GJtRTusZ9YdBRkhCpPfBjauqnQT6+jmCYZw4UEdC781p6XUZvdJIU1d/7DktY5p6bBAiRlU+QJl0hGv3Agj7j6GZ93FbBt9+4seOqZkcnsU0V4KMSqzIDQIDAQAB"
 
-  # Application URLs (change to your actual domains)
-  APP_BASE_URL: "https://api.yourdomain.com"
-  APP_FRONTEND_URL: "https://app.yourdomain.com"
-  APP_CORS_ALLOWED_ORIGINS: "https://app.yourdomain.com"
+  # Database and Redis
+  POSTGRES_DB: "nodeloom"
+  POSTGRES_USER: "nodeloom"
+  DATABASE_URL: "jdbc:postgresql://postgres:5432/nodeloom"
+  DATABASE_USERNAME: "nodeloom"
+  HIKARI_MAX_POOL_SIZE: "20"
+  HIKARI_MIN_IDLE: "5"
+  SPRING_DATA_REDIS_HOST: "redis"
 
-  # Proxy (NATIVE when behind ingress controller / load balancer)
+  # The caller's address comes from the ingress, which must replace these headers itself. The second
+  # line makes sure nothing else a caller sends can change it. See docs/security.md.
   FORWARD_HEADERS_STRATEGY: "NATIVE"
+  APP_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32"
 
-  # Sandbox
-  SANDBOX_ENABLED: "false"
-  SANDBOX_PULL_IMAGES: "true"
+  # Key firewall
+  GATEWAY_OPENAI_URL: "https://api.openai.com"
+  GATEWAY_ANTHROPIC_URL: "https://api.anthropic.com"
+  GATEWAY_MAX_REQUEST_MEGABYTES: "32"
+  GATEWAY_RESPONSE_TIMEOUT: "10m"
+  GATEWAY_IDLE_TIMEOUT: "5m"
+  GATEWAY_APPROVAL_VALIDITY: "24h"
+  GATEWAY_PRIVATE_TOOL_HOSTS: ""
+  GATEWAY_EXTRA_OPENAI_FIELDS: ""
+  GATEWAY_EXTRA_ANTHROPIC_FIELDS: ""
 
-  # CAPTCHA
-  CAPTCHA_ENABLED: "false"
-  CAPTCHA_VERIFY_URL: "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+  # Email, needed for invitations, password resets and alerts
+  APP_EMAIL_ENABLED: "false"
+  APP_EMAIL_FROM: "nodeloom@yourdomain.com"
+  APP_SMTP_HOST: ""
+  APP_SMTP_PORT: "587"
+  APP_SMTP_USERNAME: ""
+  APP_SMTP_ENCRYPTION: "STARTTLS"
+  APP_SMTP_AUTH_ENABLED: "true"
 
-  # Stripe
-  STRIPE_ENABLED: "false"
-
-  # SCIM rate limiting
   SCIM_RATE_LIMIT_ENABLED: "true"
   SCIM_RATE_LIMIT_PER_MINUTE: "60"
 
-  # Connection pool
-  HIKARI_MAX_POOL_SIZE: "20"
-  HIKARI_MIN_IDLE: "5"
-
-  # Logging
   LOG_LEVEL_APP: "INFO"
   LOG_LEVEL_SECURITY: "WARN"
   LOG_LEVEL_WEB: "WARN"
   LOG_LEVEL_SQL: "WARN"
   AXIOM_DATASET: "nodeloom-production"
 
-  # License settings
-  # License validation URL and signature verification are hardcoded in the
-  # self-hosted backend image. Cache TTL and grace period are capped by the binary.
+  SPRING_PROFILES_ACTIVE: "production"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+  # When stopping, running answers get this long to finish
+  SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: "2m"

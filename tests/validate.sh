@@ -1,740 +1,220 @@
 #!/bin/bash
-# =============================================================================
-# NodeLoom Self-Hosted Deployment Validation Tests
-# =============================================================================
-# Validates all deployment configurations for consistency and correctness.
+# Checks the files in this repository.
 # Usage: ./tests/validate.sh
-# Exit code: 0 = all pass, 1 = failures found
-# =============================================================================
+#
+# Docker is used for the checks that need nginx, Helm or Compose. They run in their own throwaway
+# containers. Without Docker they are skipped, and skipped checks are listed at the end.
+# NODELOOM_SOURCE: folder with the NodeLoom source code, to check that every setting really exists
+# (default: ../agenthero, skipped if it is not there).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+REPO="$PWD"
 
-set -euo pipefail
+HELM_IMAGE=alpine/helm:3.16.3
+KUBECONFORM_IMAGE=ghcr.io/yannh/kubeconform:v0.6.7
+SOURCE="${NODELOOM_SOURCE:-$REPO/../agenthero}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+PASSED=0 FAILED=0 SKIPPED=0
+pass() { PASSED=$((PASSED + 1)); echo "  ok    $1"; }
+fail() { FAILED=$((FAILED + 1)); echo "  FAIL  $1"; [ -z "${2:-}" ] || echo "$2" | head -20 | sed 's/^/        /'; }
+skip() { SKIPPED=$((SKIPPED + 1)); echo "  skip  $1"; }
+section() { echo; echo "$1"; }
+# check <name> <command...>: passes if the command succeeds, otherwise shows its output
+check() { local name="$1" out; shift; if out=$("$@" 2>&1); then pass "$name"; else fail "$name" "$out"; fi; }
+# empty <name> <text>: passes if there is no text, otherwise shows it
+empty() { if [ -z "$2" ]; then pass "$1"; else fail "$1" "$2"; fi; }
 
-# Counters
-PASS=0
-FAIL=0
-SKIP=0
-
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m'
-
-pass() {
-    ((PASS++))
-    echo -e "  ${GREEN}PASS${NC} $1"
-}
-
-fail() {
-    ((FAIL++))
-    echo -e "  ${RED}FAIL${NC} $1"
-}
-
-skip() {
-    ((SKIP++))
-    echo -e "  ${YELLOW}SKIP${NC} $1"
-}
-
-section() {
-    echo ""
-    echo -e "${BLUE}=== $1 ===${NC}"
-}
-
-# =============================================================================
-section "1. YAML Syntax Validation"
-# =============================================================================
-
-validate_yaml() {
-    local file="$1"
-    local rel="${file#$REPO_DIR/}"
-    # Skip helm templates (contain Go template syntax)
-    if [[ "$file" == *"/templates/"* ]]; then
-        skip "$rel (Helm template — requires helm for validation)"
-        return
+WORK="$(mktemp -d)"
+ID="nodeloom-validate-$$"
+HAVE_DOCKER=""
+docker info >/dev/null 2>&1 && HAVE_DOCKER=1
+cleanup() {
+    if [ -n "$HAVE_DOCKER" ]; then
+        docker rm -f "$ID-nginx" "$ID-backend" "$ID-frontend" >/dev/null 2>&1
+        docker network rm "$ID" >/dev/null 2>&1
     fi
-    if python3 -c "
-import yaml, sys
-try:
-    with open('$file') as f:
-        list(yaml.safe_load_all(f))
-    sys.exit(0)
-except Exception as e:
-    print(f'  Error: {e}', file=sys.stderr)
-    sys.exit(1)
-" 2>&1; then
-        pass "$rel"
-    else
-        fail "$rel — invalid YAML"
-    fi
+    rm -rf "$WORK"
 }
+trap cleanup EXIT
 
-# Check if python yaml module is available
-if python3 -c "import yaml" 2>/dev/null; then
-    for f in "$REPO_DIR"/docker-compose.yml \
-             "$REPO_DIR"/k8s/*.yaml \
-             "$REPO_DIR"/helm/nodeloom/Chart.yaml \
-             "$REPO_DIR"/helm/nodeloom/values.yaml \
-             "$REPO_DIR"/helm/nodeloom/templates/*.yaml; do
-        [ -f "$f" ] && validate_yaml "$f"
+# -------------------------------------------------------------------------------------------------
+section "Scripts"
+for f in scripts/*.sh tests/*.sh updater/*.sh; do check "$f can be read by bash" bash -n "$f"; done
+mkdir "$WORK/env" && cp -R scripts .env.example "$WORK/env/"
+check "create-env.sh writes .env" "$WORK/env/scripts/create-env.sh"
+for name in APP_ENCRYPTION_KEY JWT_SECRET APP_ADMIN_API_KEY POSTGRES_PASSWORD REDIS_PASSWORD; do
+    # The backend refuses secrets with fewer different characters than 30% of their length
+    value=$(sed -n "s/^$name=//p" "$WORK/env/.env"); kinds=$(printf %s "$value" | fold -w1 | sort -u | wc -l)
+    if [ ${#value} -ge 32 ] && [ $((kinds * 10)) -ge $((${#value} * 3)) ]; then pass "$name is strong enough for the backend"
+    else fail "$name would be refused by the backend"; fi
+done
+before=$(cat "$WORK/env/.env")
+"$WORK/env/scripts/create-env.sh" >/dev/null 2>&1
+[ "$before" = "$(cat "$WORK/env/.env")" ] && pass "create-env.sh leaves an existing .env alone" || fail "create-env.sh changed an existing .env"
+
+# -------------------------------------------------------------------------------------------------
+section "Docker Compose"
+if [ -n "$HAVE_DOCKER" ]; then
+    cp "$WORK/env/.env" "$WORK/filled.env"
+    for name in NODELOOM_LICENSE_KEY ADMIN_EMAIL ADMIN_PASSWORD; do
+        sed "s/^$name=\$/$name=x/" "$WORK/filled.env" > "$WORK/next" && mv "$WORK/next" "$WORK/filled.env"
     done
-else
-    skip "YAML syntax validation (python3 yaml module not available)"
-fi
+    if docker compose --env-file "$WORK/filled.env" config > "$WORK/compose.yml" 2> "$WORK/err" && [ ! -s "$WORK/err" ]; then
+        pass "docker-compose.yml is valid"
+        services=$(docker compose --env-file "$WORK/filled.env" config --services | sort | tr '\n' ' ')
+        [ "$services" = "backend frontend nginx postgres redis updater " ] && pass "nginx starts with the example settings" || fail "Unexpected services: $services"
+    else fail "docker-compose.yml is not valid" "$(cat "$WORK/err")"; fi
+    if docker compose --env-file .env.example config >/dev/null 2>&1; then fail "Compose starts without secrets"
+    else pass "Compose refuses to start without secrets"; fi
+else skip "docker-compose.yml is valid (needs Docker)"; fi
+unused=""
+for name in $(grep -oE '^(# )?[A-Z][A-Z0-9_]+=' .env.example | tr -d '# ='); do
+    [ "$name" = COMPOSE_PROFILES ] || grep -q "\${$name[:}]" docker-compose.yml || unused="$unused $name"
+done
+empty "Every setting in .env.example is used" "$unused"
+missing=""
+for name in $(grep -oE '[^$]\$\{[A-Z][A-Z0-9_]+' docker-compose.yml | sed 's/.*{//' | sort -u); do
+    [ "$name" = COMPOSE_PROJECT_NAME ] || grep -qE "^(# )?$name=" .env.example || missing="$missing $name"
+done
+empty "Every setting Compose reads is in .env.example" "$missing"
+empty "Only nginx can be reached from other computers" "$(grep -E '^ +- ".*:[0-9]+"$' docker-compose.yml | grep -vE '127\.0\.0\.1|HTTPS?_PORT')"
+[ "$(grep -c docker.sock: docker-compose.yml)" = 1 ] && pass "Only the updater gets the Docker socket" || fail "The Docker socket is mounted more than once"
 
-# =============================================================================
-section "2. Docker Compose Config Validation"
-# =============================================================================
+# -------------------------------------------------------------------------------------------------
+section "nginx"
+# With buffering on, small answers still pass, so the streaming test below would not notice
+for line in 'proxy_buffering off;' 'proxy_request_buffering off;' 'proxy_http_version 1.1;' 'client_max_body_size 40m;' 'proxy_read_timeout 15m;' 'proxy_send_timeout 15m;'; do
+    grep -q "$line" nginx/locations.conf && pass "locations.conf has $line" || fail "locations.conf lacks $line"
+done
+if [ -n "$HAVE_DOCKER" ] && command -v openssl >/dev/null && command -v curl >/dev/null; then
+    mkdir "$WORK/ssl" "$WORK/https"
+    cp nginx/conf.d/ssl.conf.example "$WORK/https/ssl.conf"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test -keyout "$WORK/ssl/key.pem" -out "$WORK/ssl/cert.pem" 2>/dev/null
+    files="-v $REPO/nginx/nginx.conf:/etc/nginx/nginx.conf:ro -v $REPO/nginx/locations.conf:/etc/nginx/locations.conf:ro -v $WORK/ssl:/etc/nginx/ssl:ro"
+    check "HTTP configuration is valid" docker run --rm $files -v "$REPO/nginx/conf.d:/etc/nginx/conf.d:ro" nginx:alpine nginx -t
+    check "HTTPS configuration is valid" docker run --rm $files -v "$WORK/https:/etc/nginx/conf.d:ro" nginx:alpine nginx -t
 
-if command -v docker &>/dev/null; then
-    # Create a minimal .env for validation
-    TEMP_ENV=$(mktemp)
-    cat > "$TEMP_ENV" <<'ENVEOF'
-APP_ENCRYPTION_KEY=test-key-for-validation-only-32ch
-JWT_SECRET=test-jwt-secret-for-validation-only-needs-to-be-long-enough-for-256-bits
-APP_ADMIN_API_KEY=test-admin-api-key-for-validation
-NODELOOM_LICENSE_KEY=NL-TEST-XXXXX-XXXXX-XXXXX
-ADMIN_EMAIL=test@example.com
-ADMIN_PASSWORD=TestPassword123
-POSTGRES_PASSWORD=test-postgres-password
-REDIS_PASSWORD=test-redis-password
-ENVEOF
+    docker network create "$ID" >/dev/null
+    for s in "backend 8080" "frontend 3000"; do
+        set -- $s
+        docker run -d --name "$ID-$1" --network "$ID" --network-alias "$1" -v "$REPO/tests/upstream.py:/u.py:ro" python:3-alpine python /u.py "$1" "$2" >/dev/null
+    done
+    docker run -d --name "$ID-nginx" --network "$ID" -p 127.0.0.1::80 $files -v "$REPO/nginx/conf.d:/etc/nginx/conf.d:ro" nginx:alpine >/dev/null
+    URL="http://$(docker port "$ID-nginx" 80 | head -1)"
+    for _ in $(seq 30); do curl -sf "$URL/api/x" >/dev/null && curl -sf "$URL/" >/dev/null && break; sleep 1; done
+    goes_to() { curl -s "$URL$1" | grep -q "\"server\": \"$2\"" && pass "$1 goes to the $2" || fail "$1 does not go to the $2"; }
+    goes_to /gw/openai/v1/models backend
+    goes_to /api/teams backend
+    goes_to /actuator/health backend
+    goes_to /actuator/env frontend
+    goes_to /ws frontend
+    goes_to /login frontend
+    seen=$(curl -s "$URL/gw/x" -H 'X-Forwarded-For: 6.6.6.6' -H 'X-Real-IP: 6.6.6.6' -H 'CF-Connecting-IP: 6.6.6.6' -H 'Forwarded: for=6.6.6.6' -H 'X-Forwarded-Host: evil' -H 'X-Forwarded-Proto: https')
+    case "$seen" in
+        *6.6.6.6*|*evil*|*'"x-forwarded-proto": "https"'*) fail "A caller can make up its address" "$seen" ;;
+        *'"x-forwarded-for": "'*) pass "A caller can't make up its address" ;;
+        *) fail "The backend gets no address" "$seen" ;;
+    esac
+    first=$(curl -sN --max-time 2 "$URL/gw/stream")
+    [ "$first" = first ] && pass "Answers are passed on as they arrive" || fail "Answers are held back" "$first"
+    size() { head -c "$2" /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$URL$1"; }
+    [ "$(size /gw/x 39000000)" = 200 ] && pass "/gw takes 39 MB" || fail "/gw refuses 39 MB"
+    [ "$(size /api/x 12000000)" = 413 ] && pass "/api refuses 12 MB" || fail "/api takes 12 MB"
+else skip "nginx tests (need Docker, openssl and curl)"; fi
 
-    if docker compose --env-file "$TEMP_ENV" -f "$REPO_DIR/docker-compose.yml" config > /dev/null 2>&1; then
-        pass "docker-compose.yml validates with docker compose config"
-    elif docker-compose --env-file "$TEMP_ENV" -f "$REPO_DIR/docker-compose.yml" config > /dev/null 2>&1; then
-        pass "docker-compose.yml validates with docker-compose config"
-    else
-        fail "docker-compose.yml fails config validation"
-    fi
-    rm -f "$TEMP_ENV"
-else
-    skip "Docker Compose validation (docker not available)"
-fi
-
-# =============================================================================
-section "3. Required Environment Variables — Docker Compose"
-# =============================================================================
-
-# These env vars MUST be present in docker-compose.yml backend service
-REQUIRED_BACKEND_VARS=(
-    # Security
-    APP_ENCRYPTION_KEY
-    JWT_SECRET
-    ADMIN_API_KEY
-    # Self-hosted
-    DEPLOYMENT_MODE
-    LICENSE_VALIDATION_ENABLED
-    NODELOOM_LICENSE_KEY
-    # LICENSE_VALIDATION_URL, cache TTL, grace period are hardcoded in the self-hosted image
-    # Admin
-    ADMIN_EMAIL
-    ADMIN_PASSWORD
-    # Database
-    SPRING_DATASOURCE_URL
-    SPRING_DATASOURCE_USERNAME
-    SPRING_DATASOURCE_PASSWORD
-    HIKARI_MAX_POOL_SIZE
-    HIKARI_MIN_IDLE
-    # Redis
-    SPRING_DATA_REDIS_HOST
-    SPRING_DATA_REDIS_PORT
-    SPRING_DATA_REDIS_PASSWORD
-    # URLs
-    APP_BASE_URL
-    APP_FRONTEND_URL
-    APP_CORS_ALLOWED_ORIGINS
-    FORWARD_HEADERS_STRATEGY
-    # AI Providers
-    OPENAI_API_KEY
-    ANTHROPIC_API_KEY
-    GOOGLE_AI_API_KEY
-    AZURE_OPENAI_API_KEY
-    AZURE_OPENAI_ENDPOINT
-    # OAuth — all 12 providers
-    GOOGLE_CLIENT_ID
-    GOOGLE_CLIENT_SECRET
-    GITHUB_CLIENT_ID
-    GITHUB_CLIENT_SECRET
-    SLACK_CLIENT_ID
-    SLACK_CLIENT_SECRET
-    MICROSOFT_CLIENT_ID
-    MICROSOFT_CLIENT_SECRET
-    SALESFORCE_CLIENT_ID
-    SALESFORCE_CLIENT_SECRET
-    HUBSPOT_CLIENT_ID
-    HUBSPOT_CLIENT_SECRET
-    SHOPIFY_CLIENT_ID
-    SHOPIFY_CLIENT_SECRET
-    ZOOM_CLIENT_ID
-    ZOOM_CLIENT_SECRET
-    ASANA_CLIENT_ID
-    ASANA_CLIENT_SECRET
-    LINEAR_CLIENT_ID
-    LINEAR_CLIENT_SECRET
-    JIRA_CLIENT_ID
-    JIRA_CLIENT_SECRET
-    NOTION_CLIENT_ID
-    NOTION_CLIENT_SECRET
-    # CAPTCHA
-    CAPTCHA_ENABLED
-    CAPTCHA_SITE_KEY
-    CAPTCHA_SECRET_KEY
-    CAPTCHA_VERIFY_URL
-    # Stripe
-    STRIPE_ENABLED
-    STRIPE_SECRET_KEY
-    STRIPE_WEBHOOK_SECRET
-    # Sandbox
-    SANDBOX_ENABLED
-    SANDBOX_PULL_IMAGES
-    # SCIM
-    SCIM_RATE_LIMIT_ENABLED
-    SCIM_RATE_LIMIT_PER_MINUTE
-    # Logging
-    LOG_LEVEL_APP
-    LOG_LEVEL_SECURITY
-    LOG_LEVEL_WEB
-    LOG_LEVEL_SQL
-    AXIOM_TOKEN
-    AXIOM_DATASET
-    # Spring
-    SERVER_PORT
-    SPRING_PROFILES_ACTIVE
-)
-
-DC_FILE="$REPO_DIR/docker-compose.yml"
-for var in "${REQUIRED_BACKEND_VARS[@]}"; do
-    if grep -q "^\s*${var}:" "$DC_FILE" || grep -q "^\s*${var}=" "$DC_FILE"; then
-        pass "docker-compose backend has $var"
-    else
-        fail "docker-compose backend MISSING $var"
-    fi
+# -------------------------------------------------------------------------------------------------
+section "Kubernetes and Helm"
+RENDERED=""
+if [ -n "$HAVE_DOCKER" ]; then
+    helm() { docker run --rm -v "$REPO:/r:ro" "$HELM_IMAGE" "$@"; }
+    check "Helm chart passes lint" helm lint /r/helm/nodeloom -f /r/tests/helm-values.yaml
+    if helm template nodeloom /r/helm/nodeloom -f /r/tests/helm-values.yaml > "$WORK/helm.yaml" 2> "$WORK/err"; then RENDERED="$WORK/helm.yaml"; pass "Helm chart can be rendered"
+    else fail "Helm chart can't be rendered" "$(cat "$WORK/err")"; fi
+    if helm template nodeloom /r/helm/nodeloom >/dev/null 2>&1; then fail "Helm installs without secrets"; else pass "Helm refuses to install without secrets"; fi
+    for f in k8s/*.yaml $RENDERED; do
+if out=$(docker run --rm -i "$KUBECONFORM_IMAGE" -strict < "$f" 2>&1); then pass "${f##*/} follows the Kubernetes schema"
+        else fail "${f##*/} does not follow the Kubernetes schema" "$out"; fi
+    done
+else skip "Kubernetes and Helm files are valid (need Docker)"; fi
+for f in k8s/ingress.yaml $RENDERED; do
+    for note in 'proxy-buffering: "off"' 'proxy-request-buffering: "off"' 'proxy-http-version: "1.1"' 'proxy-body-size: "?40m' 'proxy-read-timeout: "900"' 'proxy-send-timeout: "900"' 'path: /gw'; do
+        grep -qE "$note" "$f" && pass "${f##*/} has $note" || fail "${f##*/} lacks $note"
+    done
+done
+for f in k8s/backend.yaml helm/nodeloom/templates/backend-deployment.yaml; do
+    grep -q 'terminationGracePeriodSeconds: 180' "$f" && pass "$f lets running answers finish" || fail "$f cuts off running answers"
+done
+for f in k8s/redis.yaml helm/nodeloom/templates/redis.yaml; do
+    grep -q 'REDISCLI_AUTH\|-a "\?\$' "$f" && pass "$f checks Redis with its password" || fail "$f checks Redis without its password"
 done
 
-# =============================================================================
-section "4. Required Environment Variables — K8s Backend"
-# =============================================================================
+# The same settings everywhere. Each list leaves out what the others set in their own way.
+names() { grep -oE '^ +[A-Z][A-Z0-9_]+:' "$1" | tr -d ' :' | sort -u; }
+common() { grep -vxE 'POSTGRES_.*|REDIS_PASSWORD|DATABASE_.*|SPRING_DATA_REDIS_.*|HOSTNAME|COMPOSE_PROJECT_NAME|ADMIN_(FIRST|LAST)_NAME|MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED'; }
+names docker-compose.yml | common > "$WORK/a"
+cat k8s/configmap.yaml k8s/secrets.yaml > "$WORK/k8s.yaml"; names "$WORK/k8s.yaml" | common > "$WORK/b"
+names helm/nodeloom/values.yaml | common > "$WORK/c"
+empty "Compose and Kubernetes set the same settings" "$(diff "$WORK/a" "$WORK/b")"
+empty "Kubernetes and Helm set the same settings" "$(diff "$WORK/b" "$WORK/c")"
+empty "The license public key is the same everywhere" "$(cat docker-compose.yml k8s/configmap.yaml helm/nodeloom/values.yaml | sed -n 's/.*LICENSE_SIGNING_PUBLIC_KEY: *//p' | sort -u | tail -n +2)"
 
-K8S_BACKEND="$REPO_DIR/k8s/backend.yaml"
-for var in "${REQUIRED_BACKEND_VARS[@]}"; do
-    # In k8s, env vars are defined as "- name: VAR_NAME"
-    if grep -q "name: ${var}$" "$K8S_BACKEND" || grep -q "name: ${var}\b" "$K8S_BACKEND"; then
-        pass "k8s backend has $var"
-    else
-        fail "k8s backend MISSING $var"
-    fi
+# -------------------------------------------------------------------------------------------------
+section "Settings exist in NodeLoom"
+if [ -f "$SOURCE/backend/src/main/resources/application.yml" ]; then
+    res="$SOURCE/backend/src/main/resources"
+    {
+        grep -ohE '\$\{[A-Z][A-Z0-9_]+' "$res"/application*.yml "$res"/logback*.xml | cut -c3-
+        # A property such as app.smtp.from-email can be set as APP_SMTP_FROM_EMAIL
+        grep -rhoE '\$\{[a-z][a-zA-Z0-9.-]+' "$SOURCE/backend/src/main/java" | cut -c3- | tr 'a-z.-' 'A-Z__'
+    } | sort -u > "$WORK/known"
+    unknown=""
+    for name in $(cat "$WORK/a" "$WORK/b" "$WORK/c" | sort -u); do
+        case "$name" in SPRING_*|JAVA_TOOL_OPTIONS) ;; *) grep -qx "$name" "$WORK/known" || unknown="$unknown $name" ;; esac
+    done
+    empty "Every setting given to the backend exists" "$unknown"
+    unset_=""
+    for name in $(grep -oE '\$\{GATEWAY_[A-Z_]+' "$res/application.yml" | cut -c3-); do grep -qx "$name" "$WORK/a" || unset_="$unset_ $name"; done
+    empty "Every key firewall setting can be set here" "$unset_"
+else skip "Every setting exists in NodeLoom (NODELOOM_SOURCE not found)"; fi
+
+# -------------------------------------------------------------------------------------------------
+section "Retired features are gone"
+FILES="README.md docs .env.example docker-compose.yml nginx k8s helm scripts updater"
+RETIRED='SANDBOX_|_CLIENT_ID|_CLIENT_SECRET|OPENAI_API_KEY|ANTHROPIC_API_KEY|GOOGLE_AI_API_KEY|AZURE_OPENAI|SHOPIFY|NEXT_PUBLIC_|PUBLIC_API_URL|STRIPE_|EBPF|/ws\b|/widget|upstream-hash-by|websocket|docker-compose (up|down|pull|logs|exec)'
+empty "No retired settings or paths" "$(grep -rniE "$RETIRED" $FILES)"
+empty "Workflows are only mentioned in the upgrade guide" "$(grep -rniE 'workflow|widget|marketplace|playbook' $FILES | grep -v '^docs/upgrading.md')"
+
+# -------------------------------------------------------------------------------------------------
+section "Documentation"
+anchors() { grep -E '^#+ ' "$1" | sed -E 's/^#+ //' | tr 'A-Z' 'a-z' | sed -E 's/[^a-z0-9 _-]//g; s/ /-/g'; }
+broken=""
+for f in README.md docs/*.md; do
+    for link in $(grep -oE '\]\([^)]+\)' "$f" | sed -E 's/^\]\(//; s/\)$//' | grep -v '^https\?:'); do
+        target="${link%%#*}"; anchor=""; case "$link" in *#*) anchor="${link#*#}" ;; esac
+        path="$f"; [ -z "$target" ] || path="$(dirname "$f")/$target"
+        if [ ! -e "$path" ]; then broken="$broken $f:$link"
+        elif [ -n "$anchor" ] && ! anchors "$path" | grep -qx -- "$anchor"; then broken="$broken $f:$link"; fi
+    done
 done
-
-# =============================================================================
-section "5. Required Environment Variables — Helm Backend Deployment"
-# =============================================================================
-
-HELM_BACKEND="$REPO_DIR/helm/nodeloom/templates/backend-deployment.yaml"
-for var in "${REQUIRED_BACKEND_VARS[@]}"; do
-    if grep -q "name: ${var}$" "$HELM_BACKEND" || grep -q "name: ${var}\b" "$HELM_BACKEND"; then
-        pass "helm backend has $var"
-    else
-        fail "helm backend MISSING $var"
-    fi
+empty "Every link leads somewhere" "$broken"
+cat .env.example docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml scripts/*.sh tests/validate.sh > "$WORK/all"
+unknown=""
+for name in $(grep -ohE '`[A-Z][A-Z0-9]*_[A-Z0-9_]+' README.md docs/*.md | tr -d '`' | sort -u); do
+    grep -qE "(^|[^A-Z_])$name([^A-Z0-9_]|\$)" "$WORK/all" || unknown="$unknown $name"
 done
+empty "Every setting in the docs exists in these files" "$unknown"
+undocumented=""
+for name in $(grep -oE '^(# )?[A-Z][A-Z0-9_]+=' .env.example | tr -d '# ='); do grep -q "$name" docs/configuration.md docs/security.md || undocumented="$undocumented $name"; done
+empty "Every setting in .env.example is explained" "$undocumented"
+empty "No long dashes" "$(grep -rnE '—|–' $FILES)"
+empty "The upgrade guide warns about deleted data" "$(grep -q 'deletes data for good' docs/upgrading.md || echo missing)"
 
-# =============================================================================
-section "6. K8s Secrets — All Required Keys Present"
-# =============================================================================
+# -------------------------------------------------------------------------------------------------
+section "No real secrets"
+empty "No secrets in these files" "$(grep -rnE 'nlp_[A-Za-z0-9_-]{20}|sk-[A-Za-z0-9_-]{20}|NL-([A-Z0-9]{5}-){3}[A-Z0-9]{5}|PRIVATE KEY' $FILES tests | grep -vE 'XXXXX|TEST0|validate.sh')"
+check ".env is not in version control" git check-ignore -q .env
+empty "No certificate or key files in version control" "$(git ls-files | grep -E '\.(pem|key|crt)$|^\.env$')"
 
-K8S_SECRETS="$REPO_DIR/k8s/secrets.yaml"
-REQUIRED_SECRET_KEYS=(
-    APP_ENCRYPTION_KEY
-    JWT_SECRET
-    APP_ADMIN_API_KEY
-    POSTGRES_PASSWORD
-    REDIS_PASSWORD
-    NODELOOM_LICENSE_KEY
-    ADMIN_EMAIL
-    ADMIN_PASSWORD
-    OPENAI_API_KEY
-    ANTHROPIC_API_KEY
-    GOOGLE_AI_API_KEY
-    AZURE_OPENAI_API_KEY
-    AZURE_OPENAI_ENDPOINT
-    GOOGLE_CLIENT_ID
-    GOOGLE_CLIENT_SECRET
-    GITHUB_CLIENT_ID
-    GITHUB_CLIENT_SECRET
-    SLACK_CLIENT_ID
-    SLACK_CLIENT_SECRET
-    MICROSOFT_CLIENT_ID
-    MICROSOFT_CLIENT_SECRET
-    SALESFORCE_CLIENT_ID
-    SALESFORCE_CLIENT_SECRET
-    HUBSPOT_CLIENT_ID
-    HUBSPOT_CLIENT_SECRET
-    SHOPIFY_CLIENT_ID
-    SHOPIFY_CLIENT_SECRET
-    ZOOM_CLIENT_ID
-    ZOOM_CLIENT_SECRET
-    ASANA_CLIENT_ID
-    ASANA_CLIENT_SECRET
-    LINEAR_CLIENT_ID
-    LINEAR_CLIENT_SECRET
-    JIRA_CLIENT_ID
-    JIRA_CLIENT_SECRET
-    NOTION_CLIENT_ID
-    NOTION_CLIENT_SECRET
-    CAPTCHA_SITE_KEY
-    CAPTCHA_SECRET_KEY
-    STRIPE_SECRET_KEY
-    STRIPE_WEBHOOK_SECRET
-    AXIOM_TOKEN
-)
-
-for key in "${REQUIRED_SECRET_KEYS[@]}"; do
-    if grep -q "^\s*${key}:" "$K8S_SECRETS"; then
-        pass "k8s secrets has $key"
-    else
-        fail "k8s secrets MISSING $key"
-    fi
-done
-
-# =============================================================================
-section "7. K8s ConfigMap — All Required Keys Present"
-# =============================================================================
-
-K8S_CONFIGMAP="$REPO_DIR/k8s/configmap.yaml"
-REQUIRED_CONFIG_KEYS=(
-    POSTGRES_DB
-    POSTGRES_USER
-    SPRING_PROFILES_ACTIVE
-    SPRING_REDIS_HOST
-    SPRING_REDIS_PORT
-    DEPLOYMENT_MODE
-    LICENSE_VALIDATION_ENABLED
-    APP_BASE_URL
-    APP_FRONTEND_URL
-    APP_CORS_ALLOWED_ORIGINS
-    FORWARD_HEADERS_STRATEGY
-    SANDBOX_ENABLED
-    SANDBOX_PULL_IMAGES
-    CAPTCHA_ENABLED
-    CAPTCHA_VERIFY_URL
-    STRIPE_ENABLED
-    SCIM_RATE_LIMIT_ENABLED
-    SCIM_RATE_LIMIT_PER_MINUTE
-    HIKARI_MAX_POOL_SIZE
-    HIKARI_MIN_IDLE
-    LOG_LEVEL_APP
-    LOG_LEVEL_SECURITY
-    LOG_LEVEL_WEB
-    LOG_LEVEL_SQL
-    AXIOM_DATASET
-    # LICENSE_VALIDATION_URL, cache TTL, grace period are hardcoded in the self-hosted image
-)
-
-for key in "${REQUIRED_CONFIG_KEYS[@]}"; do
-    if grep -q "^\s*${key}:" "$K8S_CONFIGMAP"; then
-        pass "k8s configmap has $key"
-    else
-        fail "k8s configmap MISSING $key"
-    fi
-done
-
-# =============================================================================
-section "8. Helm values.yaml — All Required Config Keys"
-# =============================================================================
-
-HELM_VALUES="$REPO_DIR/helm/nodeloom/values.yaml"
-REQUIRED_HELM_CONFIG=(
-    appBaseUrl
-    appFrontendUrl
-    corsAllowedOrigins
-    forwardHeadersStrategy
-    deploymentMode
-    licenseValidationEnabled
-    licenseValidationUrl
-    licenseCacheTtlHours
-    licenseRevalidationIntervalHours
-    licenseGracePeriodHours
-    licenseValidationTimeoutSeconds
-    captchaEnabled
-    captchaVerifyUrl
-    stripeEnabled
-    sandboxEnabled
-    sandboxPullImages
-    scimRateLimitEnabled
-    scimRateLimitPerMinute
-    hikariMaxPoolSize
-    hikariMinIdle
-    logLevelApp
-    logLevelSecurity
-    logLevelWeb
-    logLevelSql
-    axiomDataset
-)
-
-for key in "${REQUIRED_HELM_CONFIG[@]}"; do
-    if grep -q "^\s*${key}:" "$HELM_VALUES"; then
-        pass "helm values.yaml has config.$key"
-    else
-        fail "helm values.yaml MISSING config.$key"
-    fi
-done
-
-REQUIRED_HELM_SECRETS=(
-    appEncryptionKey
-    jwtSecret
-    adminApiKey
-    licenseKey
-    adminEmail
-    adminPassword
-    openaiApiKey
-    anthropicApiKey
-    googleAiApiKey
-    azureOpenaiApiKey
-    azureOpenaiEndpoint
-    googleClientId
-    googleClientSecret
-    githubClientId
-    githubClientSecret
-    slackClientId
-    slackClientSecret
-    microsoftClientId
-    microsoftClientSecret
-    salesforceClientId
-    salesforceClientSecret
-    hubspotClientId
-    hubspotClientSecret
-    shopifyClientId
-    shopifyClientSecret
-    zoomClientId
-    zoomClientSecret
-    asanaClientId
-    asanaClientSecret
-    linearClientId
-    linearClientSecret
-    jiraClientId
-    jiraClientSecret
-    notionClientId
-    notionClientSecret
-    captchaSiteKey
-    captchaSecretKey
-    stripeSecretKey
-    stripeWebhookSecret
-    axiomToken
-)
-
-for key in "${REQUIRED_HELM_SECRETS[@]}"; do
-    if grep -q "^\s*${key}:" "$HELM_VALUES"; then
-        pass "helm values.yaml has secrets.$key"
-    else
-        fail "helm values.yaml MISSING secrets.$key"
-    fi
-done
-
-# =============================================================================
-section "9. Helm secrets.yaml Template — All Keys Present"
-# =============================================================================
-
-HELM_SECRETS="$REPO_DIR/helm/nodeloom/templates/secrets.yaml"
-for key in "${REQUIRED_SECRET_KEYS[@]}"; do
-    if grep -q "^\s*${key}:" "$HELM_SECRETS"; then
-        pass "helm secrets template has $key"
-    else
-        fail "helm secrets template MISSING $key"
-    fi
-done
-
-# =============================================================================
-section "10. .env.example — All Required Variables Documented"
-# =============================================================================
-
-ENV_EXAMPLE="$REPO_DIR/.env.example"
-REQUIRED_ENV_VARS=(
-    APP_ENCRYPTION_KEY
-    JWT_SECRET
-    APP_ADMIN_API_KEY
-    NODELOOM_LICENSE_KEY
-    ADMIN_EMAIL
-    ADMIN_PASSWORD
-    POSTGRES_PASSWORD
-    REDIS_PASSWORD
-    APP_BASE_URL
-    APP_FRONTEND_URL
-    APP_CORS_ALLOWED_ORIGINS
-    FORWARD_HEADERS_STRATEGY
-    OPENAI_API_KEY
-    ANTHROPIC_API_KEY
-    GOOGLE_AI_API_KEY
-    GOOGLE_CLIENT_ID
-    GITHUB_CLIENT_ID
-    SLACK_CLIENT_ID
-    MICROSOFT_CLIENT_ID
-    SALESFORCE_CLIENT_ID
-    HUBSPOT_CLIENT_ID
-    SHOPIFY_CLIENT_ID
-    ZOOM_CLIENT_ID
-    ASANA_CLIENT_ID
-    LINEAR_CLIENT_ID
-    JIRA_CLIENT_ID
-    NOTION_CLIENT_ID
-    CAPTCHA_ENABLED
-    STRIPE_ENABLED
-    SANDBOX_ENABLED
-    SPRING_PROFILES_ACTIVE
-)
-
-for var in "${REQUIRED_ENV_VARS[@]}"; do
-    if grep -q "^${var}=" "$ENV_EXAMPLE" || grep -q "^# ${var}=" "$ENV_EXAMPLE"; then
-        pass ".env.example documents $var"
-    else
-        fail ".env.example MISSING $var"
-    fi
-done
-
-# =============================================================================
-section "11. Cross-file Consistency — Docker Compose vs application.yml env vars"
-# =============================================================================
-
-# Key env vars from application.yml that Docker Compose must pass through
-APP_YML_VARS=(
-    APP_ENCRYPTION_KEY
-    ADMIN_API_KEY
-    JWT_SECRET
-    HIKARI_MAX_POOL_SIZE
-    HIKARI_MIN_IDLE
-    FORWARD_HEADERS_STRATEGY
-    APP_BASE_URL
-    APP_FRONTEND_URL
-    CAPTCHA_ENABLED
-    CAPTCHA_SITE_KEY
-    CAPTCHA_SECRET_KEY
-    CAPTCHA_VERIFY_URL
-    APP_CORS_ALLOWED_ORIGINS
-    SCIM_RATE_LIMIT_ENABLED
-    SCIM_RATE_LIMIT_PER_MINUTE
-    GOOGLE_CLIENT_ID
-    GOOGLE_CLIENT_SECRET
-    GITHUB_CLIENT_ID
-    GITHUB_CLIENT_SECRET
-    SLACK_CLIENT_ID
-    SLACK_CLIENT_SECRET
-    MICROSOFT_CLIENT_ID
-    MICROSOFT_CLIENT_SECRET
-    SALESFORCE_CLIENT_ID
-    SALESFORCE_CLIENT_SECRET
-    HUBSPOT_CLIENT_ID
-    HUBSPOT_CLIENT_SECRET
-    SHOPIFY_CLIENT_ID
-    SHOPIFY_CLIENT_SECRET
-    ZOOM_CLIENT_ID
-    ZOOM_CLIENT_SECRET
-    ASANA_CLIENT_ID
-    ASANA_CLIENT_SECRET
-    LINEAR_CLIENT_ID
-    LINEAR_CLIENT_SECRET
-    JIRA_CLIENT_ID
-    JIRA_CLIENT_SECRET
-    NOTION_CLIENT_ID
-    NOTION_CLIENT_SECRET
-    STRIPE_SECRET_KEY
-    STRIPE_WEBHOOK_SECRET
-    STRIPE_ENABLED
-    DEPLOYMENT_MODE
-    LICENSE_VALIDATION_ENABLED
-    NODELOOM_LICENSE_KEY
-    # LICENSE_VALIDATION_URL, cache TTL, grace period are hardcoded in the self-hosted image
-    MACHINE_ID
-    SANDBOX_ENABLED
-    SANDBOX_PULL_IMAGES
-    LOG_LEVEL_APP
-    LOG_LEVEL_SECURITY
-    LOG_LEVEL_WEB
-    LOG_LEVEL_SQL
-)
-
-for var in "${APP_YML_VARS[@]}"; do
-    if grep -q "${var}" "$DC_FILE"; then
-        pass "docker-compose passes through $var (matches application.yml)"
-    else
-        fail "docker-compose MISSING $var (required by application.yml)"
-    fi
-done
-
-# =============================================================================
-section "12. No Stale References"
-# =============================================================================
-
-# Check for old AGENTHERO references (should be NODELOOM)
-if grep -rqi "agenthero" "$REPO_DIR"/*.yml "$REPO_DIR"/*.md "$REPO_DIR"/docs/*.md "$REPO_DIR"/k8s/*.yaml "$REPO_DIR"/helm/nodeloom/values.yaml 2>/dev/null; then
-    fail "Found stale 'agenthero' references (should be 'nodeloom')"
-    grep -rni "agenthero" "$REPO_DIR"/*.yml "$REPO_DIR"/*.md "$REPO_DIR"/docs/*.md "$REPO_DIR"/k8s/*.yaml "$REPO_DIR"/helm/nodeloom/values.yaml 2>/dev/null | head -5
-else
-    pass "No stale 'agenthero' references found"
-fi
-
-# Check for old SPRING_REDIS_ (should be SPRING_DATA_REDIS_) in env var names
-if grep -q "^\s*SPRING_REDIS_HOST:" "$DC_FILE" || grep -q "^\s*SPRING_REDIS_PORT:" "$DC_FILE"; then
-    fail "docker-compose uses old SPRING_REDIS_ prefix (should be SPRING_DATA_REDIS_)"
-else
-    pass "docker-compose uses correct SPRING_DATA_REDIS_ prefix"
-fi
-
-# =============================================================================
-section "13. Redis Probe Authentication"
-# =============================================================================
-
-# Redis probes must include password authentication when requirepass is set
-for redis_file in "$REPO_DIR/k8s/redis.yaml" "$REPO_DIR/helm/nodeloom/templates/redis.yaml"; do
-    rel="${redis_file#$REPO_DIR/}"
-    if [ -f "$redis_file" ]; then
-        if grep -q "REDIS_PASSWORD" "$redis_file" && grep -q "requirepass" "$redis_file"; then
-            # Probes should reference the password
-            if grep -A3 "livenessProbe" "$redis_file" | grep -q "REDIS_PASSWORD" || \
-               grep -A5 "livenessProbe" "$redis_file" | grep -q "redis-cli -a"; then
-                pass "$rel — Redis probes include authentication"
-            else
-                fail "$rel — Redis probes missing authentication (will fail with requirepass)"
-            fi
-        else
-            skip "$rel — no requirepass detected"
-        fi
-    fi
-done
-
-# Docker compose redis healthcheck
-if grep -A2 "redis-cli" "$DC_FILE" | head -5 | grep -q "REDIS_PASSWORD"; then
-    pass "docker-compose redis healthcheck includes authentication"
-else
-    fail "docker-compose redis healthcheck missing authentication"
-fi
-
-# =============================================================================
-section "14. Documentation Integrity"
-# =============================================================================
-
-# Check that all doc links in README.md point to existing files
-while IFS= read -r link; do
-    target="$REPO_DIR/$link"
-    if [ -f "$target" ]; then
-        pass "README link exists: $link"
-    else
-        fail "README link broken: $link"
-    fi
-done < <(grep -oP '\(docs/[^)]+\)' "$REPO_DIR/README.md" | tr -d '()')
-
-# Check cross-references within docs
-for doc in "$REPO_DIR"/docs/*.md; do
-    rel="${doc#$REPO_DIR/}"
-    while IFS= read -r link; do
-        target="$REPO_DIR/docs/$link"
-        if [ -f "$target" ]; then
-            pass "$rel -> $link exists"
-        else
-            fail "$rel -> $link BROKEN"
-        fi
-    done < <(grep -oP '\]\([^)]*\.md\)' "$doc" | grep -oP '[^(/]+\.md' 2>/dev/null || true)
-done
-
-# =============================================================================
-section "15. Security — No Hardcoded Real Secrets"
-# =============================================================================
-
-# Ensure k8s secrets.yaml uses placeholder values, not real secrets
-if grep -q "CHANGE_ME" "$K8S_SECRETS"; then
-    pass "k8s secrets.yaml uses CHANGE_ME placeholders"
-else
-    fail "k8s secrets.yaml might contain real secret values"
-fi
-
-# Ensure helm values.yaml has empty defaults for secrets
-CRITICAL_SECRETS=(appEncryptionKey jwtSecret adminApiKey adminPassword)
-for secret in "${CRITICAL_SECRETS[@]}"; do
-    val=$(grep "^\s*${secret}:" "$HELM_VALUES" | head -1 | sed 's/.*: *//' | tr -d '"')
-    if [ -z "$val" ] || [ "$val" = '""' ]; then
-        pass "helm values.yaml — $secret is empty (safe default)"
-    else
-        fail "helm values.yaml — $secret has a non-empty default value!"
-    fi
-done
-
-# =============================================================================
-section "16. File Structure Validation"
-# =============================================================================
-
-REQUIRED_FILES=(
-    docker-compose.yml
-    .env.example
-    .gitignore
-    README.md
-    LICENSE
-    k8s/namespace.yaml
-    k8s/secrets.yaml
-    k8s/configmap.yaml
-    k8s/backend.yaml
-    k8s/frontend.yaml
-    k8s/postgres.yaml
-    k8s/redis.yaml
-    k8s/ingress.yaml
-    helm/nodeloom/Chart.yaml
-    helm/nodeloom/values.yaml
-    helm/nodeloom/templates/_helpers.tpl
-    helm/nodeloom/templates/backend-deployment.yaml
-    helm/nodeloom/templates/frontend-deployment.yaml
-    helm/nodeloom/templates/secrets.yaml
-    helm/nodeloom/templates/services.yaml
-    helm/nodeloom/templates/postgres.yaml
-    helm/nodeloom/templates/redis.yaml
-    helm/nodeloom/templates/ingress.yaml
-    helm/nodeloom/templates/serviceaccount.yaml
-    nginx/nginx.conf
-    nginx/conf.d/default.conf
-    scripts/backup.sh
-    scripts/restore.sh
-    docs/installation.md
-    docs/configuration.md
-    docs/security.md
-    docs/troubleshooting.md
-    docs/backup-restore.md
-    docs/upgrading.md
-)
-
-for f in "${REQUIRED_FILES[@]}"; do
-    if [ -f "$REPO_DIR/$f" ]; then
-        pass "File exists: $f"
-    else
-        fail "File missing: $f"
-    fi
-done
-
-# Check scripts are executable
-for script in scripts/backup.sh scripts/restore.sh; do
-    if [ -x "$REPO_DIR/$script" ]; then
-        pass "$script is executable"
-    else
-        fail "$script is NOT executable"
-    fi
-done
-
-# =============================================================================
-# Summary
-# =============================================================================
-
-echo ""
-echo -e "${BLUE}============================================${NC}"
-TOTAL=$((PASS + FAIL + SKIP))
-echo -e "  Total:   ${TOTAL}"
-echo -e "  ${GREEN}Passed:  ${PASS}${NC}"
-echo -e "  ${RED}Failed:  ${FAIL}${NC}"
-echo -e "  ${YELLOW}Skipped: ${SKIP}${NC}"
-echo -e "${BLUE}============================================${NC}"
-
-if [ "$FAIL" -gt 0 ]; then
-    echo -e "${RED}VALIDATION FAILED${NC}"
-    exit 1
-else
-    echo -e "${GREEN}ALL TESTS PASSED${NC}"
-    exit 0
-fi
+echo
+echo "$PASSED passed, $FAILED failed, $SKIPPED skipped"
+[ "$FAILED" = 0 ]

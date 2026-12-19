@@ -1,181 +1,57 @@
 # NodeLoom Self-Hosted
 
-Deploy NodeLoom on your own infrastructure. This repository contains deployment configurations and documentation for running NodeLoom in your own environment.
+NodeLoom is a firewall for your AI keys. Your real OpenAI and Claude keys stay in NodeLoom. Each app gets a pass instead, with its own spending limit, allowed models, tool rules and an off switch that works at once.
 
-## Deployment Options
+This repository has everything needed to run NodeLoom on your own servers. You need a license key from NodeLoom.
 
-| Method | Best For |
-|--------|----------|
-| [Docker Compose](docs/docker-compose.md) | Single server, development, small teams |
-| [Kubernetes](docs/kubernetes.md) | Production, high availability, scaling |
-| [Helm Chart](docs/helm.md) | Kubernetes with templated configuration |
+## Choose how to run it
 
-## Quick Start
+| Way | Good for |
+|---|---|
+| [Docker Compose](docs/installation.md#docker-compose) | One server |
+| [Kubernetes files](docs/installation.md#kubernetes) | An existing cluster |
+| [Helm chart](docs/installation.md#helm) | An existing cluster managed with Helm |
 
-### Docker Compose (Fastest)
+## Start with Docker Compose
 
 ```bash
-# Clone this repository
 git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
 cd nodeloom-self-hosted
-
-# Copy environment template
-cp .env.example .env
-
-# Generate required secrets (copy output to .env)
-echo "APP_ENCRYPTION_KEY=$(openssl rand -base64 32)"
-echo "JWT_SECRET=$(openssl rand -base64 64)"
-echo "APP_ADMIN_API_KEY=$(openssl rand -base64 32)"
-echo "POSTGRES_PASSWORD=$(openssl rand -base64 24)"
-echo "REDIS_PASSWORD=$(openssl rand -base64 24)"
-
-# Edit .env with:
-# - Paste the generated secrets above
-# - NODELOOM_LICENSE_KEY (obtain from NodeLoom)
-# - ADMIN_EMAIL and ADMIN_PASSWORD (initial admin credentials)
-
-# Start all services
-docker-compose up -d
-
-# Access NodeLoom
-open http://localhost:3000
-
-# Log in with your ADMIN_EMAIL and ADMIN_PASSWORD
-# Change password via Settings → Security (recommended)
+./scripts/create-env.sh     # writes .env with new random secrets
 ```
 
-> **Security Note**: The application will not start without valid security secrets. Never use example/default values in production.
-
-### Kubernetes
+Open `.env`, fill in `NODELOOM_LICENSE_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`, then:
 
 ```bash
-# Create namespace
-kubectl apply -f k8s/namespace.yaml
-
-# Configure secrets (edit first!)
-kubectl apply -f k8s/secrets.yaml
-
-# Deploy all components
-kubectl apply -f k8s/
-
-# Check status
-kubectl get pods -n nodeloom
+docker compose up -d
 ```
 
-### Helm
+The first start takes a few minutes. Then open http://localhost and log in. Use [HTTPS](docs/security.md#https) before any other computer connects, because passes and passwords would otherwise travel unprotected.
 
-```bash
-# Add values override
-cp helm/nodeloom/values.yaml my-values.yaml
-# Edit my-values.yaml with your configuration
+## Connect an app
 
-# Install
-helm install nodeloom ./helm/nodeloom \
-  --namespace nodeloom \
-  --create-namespace \
-  -f my-values.yaml
-```
+1. In NodeLoom, store your provider key and create a pass.
+2. In your app, replace the provider key with the pass and change the address:
 
-## User Management
+| App uses | Address |
+|---|---|
+| OpenAI | `https://nodeloom.yourdomain.com/gw/openai/v1` |
+| Claude | `https://nodeloom.yourdomain.com/gw/anthropic` |
+| A tool server (MCP) | `https://nodeloom.yourdomain.com/gw/mcp/<its short name>` |
 
-Self-hosted NodeLoom has different user management than the SaaS version:
+## What you need
 
-| Feature | SaaS | Self-Hosted |
-|---------|------|-------------|
-| Public Registration | Yes | **Disabled** |
-| Initial Admin | Self-registration | Environment variables |
-| Add Users | Invite + Registration | Admin invitation or SSO |
-| SSO/SAML | Enterprise feature | Fully supported |
-
-### Initial Setup
-1. Generate security secrets (see Quick Start above)
-2. Configure all required values in `.env`
-3. Start NodeLoom - admin user is auto-created on first boot
-4. Log in with admin credentials
-5. **Change password** via Settings → Security (recommended)
-6. Configure OAuth providers via Admin → OAuth Providers (optional)
-7. Invite additional users or configure SSO
-
-## Security
-
-### Required Secrets
-
-| Secret | Purpose | Generate With |
-|--------|---------|---------------|
-| `APP_ENCRYPTION_KEY` | Encrypts stored credentials (AES-256-GCM) | `openssl rand -base64 32` |
-| `JWT_SECRET` | Signs authentication tokens | `openssl rand -base64 64` |
-| `APP_ADMIN_API_KEY` | Backoffice API authentication | `openssl rand -base64 32` |
-| `POSTGRES_PASSWORD` | Database authentication | `openssl rand -base64 24` |
-| `REDIS_PASSWORD` | Cache authentication | `openssl rand -base64 24` |
-
-### Important Security Notes
-
-- **Startup Validation**: The application will not start without valid security secrets
-- **Weak Key Detection**: Keys containing "dev-", "test-", "example" are rejected in production
-- **Encryption Key Persistence**: If you change `APP_ENCRYPTION_KEY`, all stored credentials become unreadable
-- **Unique Keys**: Never reuse keys across environments (dev, staging, production)
-- **Backup Keys**: Store your encryption key securely - it's required to decrypt credentials after restore
-
-### Adding Users
-- **Admin Invitation**: Admins can invite users via Settings → Team
-- **SSO/SAML**: Configure enterprise SSO for automatic user provisioning
-- **No Public Registration**: Users cannot self-register
-
-## Requirements
-
-### Minimum Hardware
-- **CPU**: 4 cores
-- **RAM**: 8 GB
-- **Storage**: 50 GB SSD
-
-### Recommended (Production)
-- **CPU**: 8+ cores
-- **RAM**: 16+ GB
-- **Storage**: 100+ GB SSD (NVMe preferred)
-
-### Software Requirements
-- Docker 24+ and Docker Compose 2.20+ (for Docker deployment)
-- Kubernetes 1.28+ (for K8s deployment)
-- Helm 3.12+ (for Helm deployment)
-- PostgreSQL 16 with pgvector extension
-- Redis 7+
+- 4 processor cores, 8 GB of memory and 50 GB of disk. The images are built for Intel and AMD processors (linux/amd64).
+- Docker 24 with Compose 2.20, or Kubernetes 1.28, or newer. Helm 3.12 or newer for the chart.
+- Connections out to your AI providers, `ghcr.io` (images) and `backoffice.nodeloom.io` (license check).
 
 ## Documentation
 
-- [Installation Guide](docs/installation.md) - Detailed setup instructions
-- [Configuration Reference](docs/configuration.md) - All configuration options
-- [Backup & Restore](docs/backup-restore.md) - Data protection procedures
-- [Upgrading](docs/upgrading.md) - Version upgrade procedures
-- [Troubleshooting](docs/troubleshooting.md) - Common issues and solutions
-- [Security Hardening](docs/security.md) - Production security checklist
+- [Installation](docs/installation.md)
+- [Configuration](docs/configuration.md)
+- [Security](docs/security.md)
+- [Backup and restore](docs/backup-restore.md)
+- [Upgrading](docs/upgrading.md). **Coming from version 2? Read this first. The update deletes data.**
+- [Troubleshooting](docs/troubleshooting.md)
 
-## Docker Images
-
-Official self-hosted images are published to GitHub Container Registry:
-
-```
-ghcr.io/nodeloom/nodeloom-backend-selfhosted:latest
-ghcr.io/nodeloom/nodeloom-frontend-selfhosted:latest
-```
-
-The `self-hosted` images include hardened license enforcement:
-- License validation URL is hardcoded to the official NodeLoom server
-- Cryptographic signature verification is mandatory on all license responses
-- Cache and grace period durations are capped to prevent abuse
-
-### Available Tags
-- `latest` - Most recent stable release (recommended)
-- `x.y.z` - Specific version (e.g., `1.0.0`)
-
-## Support
-
-- **Documentation**: https://docs.nodeloom.io
-- **Issues**: https://github.com/Nodeloom/nodeloom-self-hosted/issues
-- **Email**: support@nodeloom.io
-
-## License
-
-This deployment repository is provided for licensed NodeLoom customers only.
-See [LICENSE](LICENSE) for terms.
-
-Copyright 2026 NodeLoom. All rights reserved.
+Help: support@nodeloom.io

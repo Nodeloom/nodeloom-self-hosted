@@ -1,30 +1,37 @@
+# Change nodeloom.yourdomain.com in both parts. The notes are for the NGINX ingress controller. With
+# another one, set the same things its own way: docs/configuration.md lists what is needed.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: nodeloom-ingress
+  name: nodeloom
   namespace: nodeloom
   annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
-    # Enable WebSocket support
-    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
-    nginx.ingress.kubernetes.io/upstream-hash-by: "$request_uri"
-    # Uncomment for cert-manager TLS
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
     # cert-manager.io/cluster-issuer: "letsencrypt-prod"
 spec:
   ingressClassName: nginx
-  # Uncomment and configure for TLS
-  # tls:
-  #   - hosts:
-  #       - app.yourdomain.com
-  #       - api.yourdomain.com
-  #     secretName: nodeloom-tls
+  tls:
+    - hosts: ["nodeloom.yourdomain.com"]
+      secretName: nodeloom-tls
   rules:
-    # Frontend
-    - host: app.yourdomain.com  # Change to your domain
+    - host: nodeloom.yourdomain.com
       http:
         paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 8080
+          - path: /actuator/health
+            pathType: Exact
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 8080
           - path: /
             pathType: Prefix
             backend:
@@ -32,11 +39,32 @@ spec:
                 name: frontend
                 port:
                   number: 3000
-    # Backend API
-    - host: api.yourdomain.com  # Change to your domain
+---
+# Key firewall. Answers must reach the app piece by piece, and may take minutes.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nodeloom-gateway
+  namespace: nodeloom
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    # More than GATEWAY_MAX_REQUEST_MEGABYTES
+    nginx.ingress.kubernetes.io/proxy-body-size: "40m"
+    # Longer than GATEWAY_RESPONSE_TIMEOUT and GATEWAY_IDLE_TIMEOUT
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["nodeloom.yourdomain.com"]
+      secretName: nodeloom-tls
+  rules:
+    - host: nodeloom.yourdomain.com
       http:
         paths:
-          - path: /
+          - path: /gw
             pathType: Prefix
             backend:
               service:

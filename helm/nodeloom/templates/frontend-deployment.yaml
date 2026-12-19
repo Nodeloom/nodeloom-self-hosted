@@ -17,6 +17,9 @@ spec:
         {{- include "nodeloom.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: frontend
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: frontend
           image: {{ include "nodeloom.frontendImage" . }}
@@ -25,8 +28,10 @@ spec:
             - containerPort: 3000
               name: http
           env:
-            - name: NEXT_PUBLIC_API_URL
-              value: http://{{ include "nodeloom.fullname" . }}-backend:8080
+            - name: HOSTNAME
+              value: "0.0.0.0"
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           livenessProbe:

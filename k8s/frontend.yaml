@@ -13,14 +13,20 @@ spec:
       labels:
         app: frontend
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: frontend
           image: ghcr.io/nodeloom/nodeloom-frontend-selfhosted:latest
           ports:
             - containerPort: 3000
           env:
-            - name: NEXT_PUBLIC_API_URL
-              value: "http://backend:8080"
+            - name: HOSTNAME
+              value: "0.0.0.0"
           resources:
             requests:
               cpu: "100m"

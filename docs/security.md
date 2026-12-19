@@ -5,7 +5,7 @@
 - [ ] HTTPS is on and `APP_COOKIE_SECURE=true`
 - [ ] A copy of `APP_ENCRYPTION_KEY` is kept somewhere else
 - [ ] `.env`, `k8s/secrets.yaml` and `my-values.yaml` are private and not in version control
-- [ ] Apps no longer have the real provider keys, and the old keys are deleted at the provider
+- [ ] Apps no longer have the provider keys, and the old keys are deleted at the provider
 - [ ] Every pass has a spending limit
 - [ ] Backups run and a restore was tried
 - [ ] If you use address lists on passes, [client addresses](#client-addresses) are right
@@ -58,7 +58,7 @@ Leave `FORWARD_HEADERS_STRATEGY=NATIVE` and `APP_SECURITY_TRUSTED_PROXIES=127.0.
 
 ## What the firewall does and does not do
 
-- An app never sees the real key. If a pass leaks, stop it or replace it. The key stays safe.
+- An app never sees the provider key. If a pass leaks, stop it or replace it. The key stays safe.
 - Spending limits are checked before each call, with room set aside for the largest possible answer. Days and months follow UTC. A call that is cut off counts with its largest possible cost.
 - If the database can't be reached, calls are refused. If Redis can't be reached, each backend counts requests per minute on its own.
 - Rules that ask a person first only work for tools called through NodeLoom (`/gw/mcp/`). For tools that run inside your app, NodeLoom only sees which tools are offered to the model, and can block the call.

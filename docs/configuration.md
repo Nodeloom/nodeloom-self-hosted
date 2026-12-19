@@ -45,7 +45,7 @@ Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 | `GATEWAY_RESPONSE_TIMEOUT` | `10m` | How long a provider may take to begin answering |
 | `GATEWAY_IDLE_TIMEOUT` | `5m` | How long an answer may pause |
 | `GATEWAY_APPROVAL_VALIDITY` | `24h` | How long an approval for a tool call can be used |
-| `GATEWAY_PRIVATE_TOOL_HOSTS` | empty | Tool servers in your own network that passes may reach: host names, separated by commas. Other private addresses are refused |
+| `GATEWAY_PRIVATE_HOSTS` | empty | Hosts in your own network that tool servers and other AI providers may use: names, separated by commas. Other private addresses are refused |
 | `GATEWAY_EXTRA_OPENAI_FIELDS`, `GATEWAY_EXTRA_ANTHROPIC_FIELDS` | empty | Request fields that are newer than your NodeLoom version, separated by commas. Unknown fields are refused, because they could get around your limits. Only add fields you have checked |
 
 If you raise the size or a timeout, raise it in the proxy as well: `nginx/locations.conf`, `k8s/ingress.yaml` or `ingress.gatewayAnnotations` in Helm.

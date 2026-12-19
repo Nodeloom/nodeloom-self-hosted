@@ -65,7 +65,7 @@ services:
       DEPLOYMENT_MODE: SELF_HOSTED
       LICENSE_VALIDATION_ENABLED: "true"
       NODELOOM_LICENSE_KEY: ${NODELOOM_LICENSE_KEY:?NODELOOM_LICENSE_KEY is required}
-      LICENSE_SIGNING_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3xJ3LjiPMujZ7UHU/hjxrwTykEz3y3KIixpNLjDwjoYfdK2z9NVvDts0qYwfPODT+2/GKSGUS3FgMn0X5T59toNXgoMuc+TxPXkl9BU6FD7pHHu5iydgYGL8VWlDnkPTmSjjmzH3ocFpljD/sjcapoV14PnZSQ2fDbXSsMQ6/WHxmlTE8PIGZeflglgYHXo1zEXbteTCSB6XqoajXpbvLCNBo+iAUm74kgwZhFW9L/hz8dO5YlmDV9JJA3WJmo1qqVy71VXd1b4cfwbApxmS91J6d3I0PiRG4eLrTRL1vUKTL1HrtDgRQPHlL3PiKWWnu2IOyMlgQK93z8Vy9XeAiQIDAQAB"
+      LICENSE_SIGNING_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn5KKe59w7+et/xy0TZrJ6OCGg152Do10rm4tMxjDxEb2AgWQqldnAjwydda577JZSeNq3bxFiXn7yuIosQfKpB4KRtgyhb3b3ewsq0udttVMxTpfMINn0wnWsZXI+M6bzyuIPpLCTNLyyHH3DvFSwT1Ocxq2W276fSkRxkymRy6L9l3DBguwSo8HkNDqoV40QCAjdWpzzqN/Y1dBgfczMnC76UUQDhC7GJtRTusZ9YdBRkhCpPfBjauqnQT6+jmCYZw4UEdC781p6XUZvdJIU1d/7DktY5p6bBAiRlU+QJl0hGv3Agj7j6GZ93FbBt9+4seOqZkcnsU0V4KMSqzIDQIDAQAB"
       # License validation URL is hardcoded in the self-hosted backend image
       # and cannot be overridden. Cache TTL and grace period are capped by the binary.
       MACHINE_ID: ${MACHINE_ID:-}
@@ -82,6 +82,8 @@ services:
       # Security (REQUIRED)
       # ===========================================
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY is required}
+      # Set to the old key only while rotating (see docs/security.md)
+      APP_ENCRYPTION_KEY_PREVIOUS: ${APP_ENCRYPTION_KEY_PREVIOUS:-}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
       ADMIN_API_KEY: ${APP_ADMIN_API_KEY:?APP_ADMIN_API_KEY is required}
 

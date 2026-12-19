@@ -101,7 +101,8 @@ docker-compose exec redis redis-cli -a $REDIS_PASSWORD ping
 **Cause:** The `APP_ENCRYPTION_KEY` was changed or lost. All stored credentials (OAuth tokens, API keys, database passwords) are encrypted with AES-256-GCM using this key.
 
 **Important:**
-- **If you changed the key**, there is no way to recover previously encrypted credentials. Users must re-connect all OAuth integrations and re-enter API keys.
+- **If you changed the key and still have the old one** (2.4.0 and later), set it as `APP_ENCRYPTION_KEY_PREVIOUS` and restart. Stored credentials become readable again and are re-encrypted with the new key.
+- **If you changed the key and no longer have the old one**, previously encrypted credentials cannot be recovered. Users must re-connect all OAuth integrations and re-enter API keys.
 - **If you lost the key**, the same applies — encrypted data is permanently unreadable.
 - **Always back up** `APP_ENCRYPTION_KEY` separately from database backups.
 

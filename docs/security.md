@@ -57,7 +57,8 @@ The `APP_ENCRYPTION_KEY` is the most critical secret in a NodeLoom deployment:
 
 - **All stored credentials** (API keys, OAuth tokens, database passwords) are encrypted with this key using AES-256-GCM
 - **If you lose this key**, all stored credentials become permanently unreadable
-- **If you change this key**, existing encrypted credentials cannot be decrypted
+- **To change this key** (2.4.0 and later), set `APP_ENCRYPTION_KEY_PREVIOUS` to the old key and `APP_ENCRYPTION_KEY` to the new one, then run `docker-compose up -d`. When the backend log says "Encryption key rotation complete", remove `APP_ENCRYPTION_KEY_PREVIOUS` and run it again
+- **If you change it without doing this**, existing encrypted credentials cannot be read
 - **Back up this key** in a secure location separate from your database backups
 - **Never reuse** this key across environments (dev, staging, production)
 - The application **will not start** without a valid encryption key in production

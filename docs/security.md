@@ -42,6 +42,8 @@ real_ip_header X-Forwarded-For;
 real_ip_recursive on;
 ```
 
+Behind Cloudflare, use `real_ip_header CF-Connecting-IP;` and one `set_real_ip_from` line for each range on https://www.cloudflare.com/ips/. Let the firewall of the server accept connections from these ranges only.
+
 If that load balancer also ends HTTPS, set `proxy_set_header X-Forwarded-Proto https;` in `nginx/locations.conf`.
 
 **Docker Desktop and rootless Docker** hide the real address: every caller looks the same, because Docker itself passes the connection on. Address lists can't be used there. The same can happen to IPv6 callers on a server where Docker has no IPv6. Use Docker Engine on Linux.

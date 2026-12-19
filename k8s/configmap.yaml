@@ -33,6 +33,8 @@ data:
   # line makes sure nothing else a caller sends can change it. See docs/security.md.
   FORWARD_HEADERS_STRATEGY: "NATIVE"
   APP_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32"
+  # Leave empty behind an NGINX ingress controller. See docs/configuration.md
+  APP_SECURITY_CLIENT_IP_HEADER: ""
 
   # Key firewall
   GATEWAY_OPENAI_URL: "https://api.openai.com"

@@ -22,7 +22,7 @@ Provider keys are not settings. You store them in the web app, where they are en
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The first person who can log in. Only used while there are no users |
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Docker Compose only. In Kubernetes they are `DATABASE_PASSWORD` and `SPRING_DATA_REDIS_PASSWORD`, in Helm `postgresql.auth.password` and `redis.auth.password` |
 
-Create secrets with `openssl rand -base64 32`. The backend refuses to start with secrets that look weak, and it also counts long values made only of the digits 0 to 9 and letters a to f as weak.
+Create secrets with `openssl rand -base64 32`. The backend refuses to start with secrets that are short, repetitive or look like an example.
 
 Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 
@@ -30,9 +30,10 @@ Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 
 | Setting | Purpose |
 |---|---|
-| `APP_BASE_URL`, `APP_FRONTEND_URL` | Your address, without a slash at the end. Used in emails and company login |
+| `APP_BASE_URL`, `APP_FRONTEND_URL` | Your address, without a slash at the end. Used in emails and company login. Your identity provider sends people back to this address |
 | `APP_CORS_ALLOWED_ORIGINS` | The same address |
 | `APP_COOKIE_SECURE` | `true` with HTTPS. With plain HTTP, logging in only works with `false` |
+| `APP_SECURITY_CLIENT_IP_HEADER` | Leave it empty. The included nginx and the NGINX ingress controller already find the caller's address, see [Client addresses](security.md#client-addresses). It is only for a backend that sits right behind a service such as Cloudflare, without nginx in between. Then it names the header that service always sets itself, such as `CF-Connecting-IP`, and `APP_SECURITY_TRUSTED_PROXIES` the addresses of that service |
 
 ## Key firewall
 

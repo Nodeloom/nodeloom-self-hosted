@@ -1,393 +1,87 @@
-# Security Guide
+# Security
 
-Security best practices and hardening for NodeLoom self-hosted deployments.
+## Checklist
 
-## Security Checklist
+- [ ] HTTPS is on and `APP_COOKIE_SECURE=true`
+- [ ] A copy of `APP_ENCRYPTION_KEY` is kept somewhere else
+- [ ] `.env`, `k8s/secrets.yaml` and `my-values.yaml` are private and not in version control
+- [ ] Apps no longer have the provider keys, and the old keys are deleted at the provider
+- [ ] Every pass has a spending limit
+- [ ] Backups run and a restore was tried
+- [ ] If you use address lists on passes, [client addresses](#client-addresses) are right
 
-- [ ] All required secrets generated with strong random values
-- [ ] `APP_ENCRYPTION_KEY` stored securely and backed up
-- [ ] JWT secret is 256+ bits
-- [ ] TLS/HTTPS enabled for all public endpoints
-- [ ] Database not exposed to public network
-- [ ] Redis not exposed to public network
-- [ ] `FORWARD_HEADERS_STRATEGY` set to `NATIVE` (behind proxy)
-- [ ] `APP_CORS_ALLOWED_ORIGINS` set to your actual frontend domain
-- [ ] `APP_BASE_URL` and `APP_FRONTEND_URL` set to production domains
-- [ ] Regular backups configured and tested
-- [ ] Audit logging enabled
-- [ ] Network policies configured (Kubernetes)
-- [ ] CAPTCHA enabled if registration is exposed
-- [ ] SCIM tokens managed securely (if using SSO/SAML)
-- [ ] Container images kept up to date
+## HTTPS
 
-## Secrets Management
+Passes travel in every call. Without HTTPS, anyone on the way can read and use them.
 
-### Required Secrets
+With the included nginx:
 
-| Secret | Purpose | Impact if Compromised |
-|--------|---------|----------------------|
-| `APP_ENCRYPTION_KEY` | Encrypts all stored credentials (AES-256-GCM) | All credentials exposed |
-| `JWT_SECRET` | Signs authentication tokens | Account takeover |
-| `APP_ADMIN_API_KEY` | Backoffice API access | Admin-level access |
-| `POSTGRES_PASSWORD` | Database access | Full data access |
-| `REDIS_PASSWORD` | Cache/session access | Session hijacking |
+1. Put the certificate with its chain at `nginx/ssl/cert.pem` and its key at `nginx/ssl/key.pem`.
+2. In `nginx/conf.d/ssl.conf.example`, replace `nodeloom.yourdomain.com`.
+3. Rename that file to `ssl.conf` and delete `default.conf`.
+4. In `.env`, set `APP_COOKIE_SECURE=true` and use `https://` in the three addresses.
+5. Run `docker compose up -d` and `docker compose restart nginx`.
 
-### Generate Strong Secrets
+After renewing the certificate, run `docker compose exec nginx nginx -s reload`.
 
-```bash
-# Encryption key (AES-256-GCM) - BACK THIS UP!
-openssl rand -base64 32
+In Kubernetes the ingress uses the certificate in the secret `nodeloom-tls`.
 
-# JWT Secret (256-bit minimum)
-openssl rand -base64 64
+## Client addresses
 
-# Admin API key
-openssl rand -base64 32
+A pass can have a list of addresses it may be used from. That only protects you if NodeLoom sees the real address and callers can't make one up.
 
-# Database password
-openssl rand -base64 32
+NodeLoom takes the address from the `X-Forwarded-For` header of the proxy directly in front of it. The included nginx always replaces that header with the address that really connected, and removes similar ones. So nothing a caller sends has an effect.
 
-# Redis password
-openssl rand -base64 32
+To check, make a call with a pass from a known computer and compare the address shown for it under Activity.
+
+**Another proxy or load balancer in front of nginx.** Then NodeLoom sees the address of that proxy. Tell nginx which proxy to believe, in `nginx/nginx.conf` inside `http { }`:
+
+```nginx
+set_real_ip_from 10.0.0.5;          # only your load balancer, never a wide range
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
 ```
 
-### Encryption Key Management
-
-The `APP_ENCRYPTION_KEY` is the most critical secret in a NodeLoom deployment:
-
-- **All stored credentials** (API keys, OAuth tokens, database passwords) are encrypted with this key using AES-256-GCM
-- **If you lose this key**, all stored credentials become permanently unreadable
-- **To change this key** (2.4.0 and later), set `APP_ENCRYPTION_KEY_PREVIOUS` to the old key and `APP_ENCRYPTION_KEY` to the new one, then run `docker-compose up -d`. When the backend log says "Encryption key rotation complete", remove `APP_ENCRYPTION_KEY_PREVIOUS` and run it again
-- **If you change it without doing this**, existing encrypted credentials cannot be read
-- **Back up this key** in a secure location separate from your database backups
-- **Never reuse** this key across environments (dev, staging, production)
-- The application **will not start** without a valid encryption key in production
-
-### Kubernetes Secrets
-
-**Never commit secrets to git!**
-
-Use external secrets manager:
-
-```yaml
-# Using External Secrets Operator
-apiVersion: external-secrets.io/v1beta1
-kind: ExternalSecret
-metadata:
-  name: nodeloom-secrets
-  namespace: nodeloom
-spec:
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: nodeloom-secrets
-  data:
-    - secretKey: APP_ENCRYPTION_KEY
-      remoteRef:
-        key: nodeloom/encryption-key
-    - secretKey: JWT_SECRET
-      remoteRef:
-        key: nodeloom/jwt-secret
-    - secretKey: POSTGRES_PASSWORD
-      remoteRef:
-        key: nodeloom/postgres-password
-```
-
-## TLS/HTTPS Configuration
-
-### Docker Compose with Nginx
-
-1. **Generate or obtain certificates:**
-   ```bash
-   mkdir -p nginx/ssl
-   # Place your certificates in nginx/ssl/
-   # - cert.pem
-   # - key.pem
-   ```
-
-2. **The included Nginx config** (`nginx/conf.d/default.conf`) provides:
-   - HTTP to HTTPS redirect
-   - Separate server blocks for frontend (`app.yourdomain.com`) and backend API (`api.yourdomain.com`)
-   - WebSocket support for real-time features
-   - Security headers (X-Frame-Options, X-Content-Type-Options, Referrer-Policy)
-
-3. **Enable Nginx profile:**
-   ```bash
-   docker-compose --profile with-nginx up -d
-   ```
-
-### Kubernetes with cert-manager
-
-1. **Install cert-manager:**
-   ```bash
-   kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.13.0/cert-manager.yaml
-   ```
-
-2. **Create ClusterIssuer:**
-   ```yaml
-   apiVersion: cert-manager.io/v1
-   kind: ClusterIssuer
-   metadata:
-     name: letsencrypt-prod
-   spec:
-     acme:
-       server: https://acme-v02.api.letsencrypt.org/directory
-       email: your-email@example.com
-       privateKeySecretRef:
-         name: letsencrypt-prod
-       solvers:
-         - http01:
-             ingress:
-               class: nginx
-   ```
-
-3. **Update Ingress:**
-   ```yaml
-   metadata:
-     annotations:
-       cert-manager.io/cluster-issuer: "letsencrypt-prod"
-   spec:
-     tls:
-       - hosts:
-           - app.yourdomain.com
-           - api.yourdomain.com
-         secretName: nodeloom-tls
-   ```
-
-## Network Security
-
-### Docker Compose
-
-Services are isolated on internal network. Only expose necessary ports:
-
-```yaml
-services:
-  postgres:
-    # Don't expose to host in production
-    # ports:
-    #   - "5432:5432"
-    networks:
-      - nodeloom-network
-
-  backend:
-    ports:
-      - "127.0.0.1:8080:8080"  # Localhost only
-    networks:
-      - nodeloom-network
-```
-
-### Kubernetes Network Policies
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: backend-policy
-  namespace: nodeloom
-spec:
-  podSelector:
-    matchLabels:
-      app: backend
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: frontend
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: ingress-nginx
-      ports:
-        - port: 8080
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app: postgres
-      ports:
-        - port: 5432
-    - to:
-        - podSelector:
-            matchLabels:
-              app: redis
-      ports:
-        - port: 6379
-    - to:  # Allow external API calls
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - port: 443
-```
-
-## CORS Configuration
-
-Set `APP_CORS_ALLOWED_ORIGINS` to your actual frontend domain(s). This controls which origins can make API requests:
-
-```bash
-# Single domain
-APP_CORS_ALLOWED_ORIGINS=https://app.yourdomain.com
-
-# Multiple domains (comma-separated)
-APP_CORS_ALLOWED_ORIGINS=https://app.yourdomain.com,https://admin.yourdomain.com
-```
-
-**Never use wildcards in production.** WebSocket connections also respect this setting.
-
-## Proxy Headers
-
-When NodeLoom is behind a reverse proxy (nginx, ALB, Cloudflare), set:
-
-```bash
-FORWARD_HEADERS_STRATEGY=NATIVE
-```
-
-This ensures:
-- `X-Forwarded-For` is trusted for client IP detection (rate limiting, audit logs)
-- `X-Forwarded-Proto` is trusted for HTTPS detection (cookie security)
-- Without this, rate limiting uses proxy IP instead of client IP
-
-## Database Security
-
-### PostgreSQL
-
-1. **Use strong passwords** (32+ characters)
-2. **Enable SSL connections:**
-   ```yaml
-   postgres:
-     command: postgres -c ssl=on -c ssl_cert_file=/var/lib/postgresql/server.crt -c ssl_key_file=/var/lib/postgresql/server.key
-   ```
-3. **Restrict access to localhost/internal network**
-4. **Regular backups with encryption**
-
-### Redis
-
-1. **Require password authentication**
-2. **Don't expose to public network**
-3. **Use TLS for Redis connections** (Redis 6+)
-
-## Application Security
-
-### RBAC
-
-NodeLoom includes built-in RBAC with 5 roles:
-- **Admin** - Full access
-- **Builder** - Create/edit workflows, manage credentials
-- **Operator** - Execute workflows
-- **Viewer** - Read-only access
-- **Compliance Officer** - View-only + audit logs + compliance dashboard
-
-### SCIM 2.0 Provisioning
-
-For enterprise SSO integration (Okta, Azure AD, OneLogin):
-- Bearer token authentication with per-token IP allowlisting (CIDR support)
-- Rate limiting configurable via `SCIM_RATE_LIMIT_PER_MINUTE`
-- Group-to-role mapping (Admins->ADMIN, Builders->BUILDER, etc.)
-
-### Audit Logging
-
-All actions are logged with:
-- User ID
-- Action type
-- Timestamp
-- IP address
-- Resource affected
-- SHA-256 cryptographic hash chain for tamper detection
-
-View logs in the Audit section of the UI.
-
-### API Security
-
-- All API endpoints require authentication
-- JWT tokens expire after 24 hours
-- Refresh tokens for seamless re-authentication
-- Rate limiting enabled by default
-- Widget endpoints rate limited separately (30 req/min per IP)
-
-## SSRF Protection
-
-NodeLoom validates all outbound HTTP requests (SIEM exports, webhooks, OAuth callbacks) against a blocklist of private and internal IP ranges:
-
-- Loopback (127.0.0.0/8, ::1)
-- Private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16)
-- Link-local / cloud metadata (169.254.0.0/16)
-- IPv4-mapped IPv6 addresses
-
-Controlled via `APP_SSRF_PROTECTION_ENABLED=true` (default). Do not disable in production.
-
-## CAPTCHA (Bot Protection)
-
-Registration can be protected with Cloudflare Turnstile CAPTCHA:
-
-```bash
-CAPTCHA_ENABLED=true
-CAPTCHA_SITE_KEY=your-turnstile-site-key
-CAPTCHA_SECRET_KEY=your-turnstile-secret-key
-```
-
-The frontend dynamically loads the Turnstile widget when enabled. No frontend configuration needed.
-
-## Container Security
-
-### Run as Non-Root
-
-```yaml
-securityContext:
-  runAsNonRoot: true
-  runAsUser: 1000
-  fsGroup: 1000
-```
-
-### Read-Only Filesystem
-
-```yaml
-securityContext:
-  readOnlyRootFilesystem: true
-volumeMounts:
-  - name: tmp
-    mountPath: /tmp
-volumes:
-  - name: tmp
-    emptyDir: {}
-```
-
-### Resource Limits
-
-Always set resource limits:
-
-```yaml
-resources:
-  limits:
-    cpu: "2"
-    memory: "4Gi"
-  requests:
-    cpu: "500m"
-    memory: "1Gi"
-```
-
-## Security Updates
-
-1. **Subscribe to security advisories**
-2. **Update regularly:**
-   ```bash
-   # Docker
-   docker-compose pull
-   docker-compose up -d
-
-   # Helm
-   helm upgrade nodeloom ./helm/nodeloom -n nodeloom
-   ```
-3. **Monitor for vulnerabilities:**
-   ```bash
-   docker scan ghcr.io/nodeloom/nodeloom-backend-selfhosted:latest
-   ```
-
-## Incident Response
-
-1. **Isolate affected systems**
-2. **Preserve logs for analysis**
-3. **Rotate all secrets** (especially `APP_ENCRYPTION_KEY` if compromised)
-4. **Review audit logs** (check hash chain integrity via Compliance Dashboard)
-5. **Contact support@nodeloom.io**
+Behind Cloudflare, use `real_ip_header CF-Connecting-IP;` and one `set_real_ip_from` line for each range on https://www.cloudflare.com/ips/. Let the firewall of the server accept connections from these ranges only.
+
+If that load balancer also ends HTTPS, set `proxy_set_header X-Forwarded-Proto https;` in `nginx/locations.conf`.
+
+**Docker Desktop and rootless Docker** hide the real address: every caller looks the same, because Docker itself passes the connection on. Address lists can't be used there. The same can happen to IPv6 callers on a server where Docker has no IPv6. Use Docker Engine on Linux.
+
+**Kubernetes.** The NGINX ingress controller replaces the header by default. Do not set `use-forwarded-headers` or `compute-full-forwarded-for` unless a proxy of yours is always in front of it. The controller only sees the real address if its service has `externalTrafficPolicy: Local` or the load balancer passes the address on.
+
+**Your own proxy.** It must replace the headers listed under [Your own reverse proxy](configuration.md#your-own-reverse-proxy).
+
+Never let callers reach port 8080 of the backend directly. They could then make up any address. With Docker Compose the port is only open to the server itself. In Kubernetes, limit it with a network policy.
+
+Leave `FORWARD_HEADERS_STRATEGY=NATIVE` and `APP_SECURITY_TRUSTED_PROXIES=127.0.0.1/32` as they are. Docker Compose sets them itself.
+
+## What the firewall does and does not do
+
+- An app never sees the provider key. If a pass leaks, stop it or replace it. The key stays safe.
+- Spending limits are checked before each call, with room set aside for the largest possible answer. Days and months follow UTC. A call that is cut off counts with its largest possible cost.
+- If the database can't be reached, calls are refused. If Redis can't be reached, each backend counts requests per minute on its own.
+- Rules that ask a person first only work for tools called through NodeLoom (`/gw/mcp/`). For tools that run inside your app, NodeLoom only sees which tools are offered to the model, and can block the call.
+- Content checks look at what is sent to the model, not at its answers. They catch common cases, not everything.
+- Prompts and answers are not stored. For each call NodeLoom keeps the time, pass, model, tools, result, cost and address. The arguments of a tool call that waits for approval are stored encrypted.
+
+## Change the encryption key
+
+1. Make a [backup](backup-restore.md).
+2. Put the current `APP_ENCRYPTION_KEY` into `APP_ENCRYPTION_KEY_PREVIOUS`, and a new one into `APP_ENCRYPTION_KEY`.
+3. Apply the change and wait for `Encryption key rotation complete` in the backend log.
+4. Empty `APP_ENCRYPTION_KEY_PREVIOUS` and apply again. Keep the old key as long as you keep backups made with it.
+
+Changing `JWT_SECRET` logs everyone out. To change the database password, first change it inside PostgreSQL (`ALTER USER`), then in the settings.
+
+## The updater
+
+The `updater` service installs updates that an administrator starts in the web app. It uses the Docker socket, so it has full control of the server. Remove the service from `docker-compose.yml` if you would rather update by hand. NodeLoom works without it. The backend has no access to the Docker socket.
+
+## Secrets in Kubernetes
+
+`k8s/secrets.yaml` is only a template. If you have a secrets manager, create a secret named `nodeloom-secrets` with the same names from there and do not apply that file.
+
+## Report a problem
+
+Please write to support@nodeloom.io and do not open a public issue.

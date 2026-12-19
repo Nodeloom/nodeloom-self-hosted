@@ -1,306 +1,112 @@
-# Configuration Reference
-
-Complete reference for all NodeLoom configuration options.
-
-## Environment Variables
-
-### Required Security Secrets
-
-| Variable | Description | Generate With |
-|----------|-------------|---------------|
-| `APP_ENCRYPTION_KEY` | Encrypts stored credentials (AES-256-GCM). **If changed, all stored credentials become unreadable!** | `openssl rand -base64 32` |
-| `JWT_SECRET` | Signs authentication tokens (min 256 bits) | `openssl rand -base64 64` |
-| `APP_ADMIN_API_KEY` | Backoffice API authentication | `openssl rand -base64 32` |
-| `POSTGRES_PASSWORD` | Database authentication | `openssl rand -base64 24` |
-| `REDIS_PASSWORD` | Cache authentication | `openssl rand -base64 24` |
-
-### Required Self-Hosted Configuration
-
-| Variable | Description |
-|----------|-------------|
-| `NODELOOM_LICENSE_KEY` | License key (obtain from NodeLoom) |
-| `ADMIN_EMAIL` | Initial admin user email (first startup only) |
-| `ADMIN_PASSWORD` | Initial admin user password (first startup only) |
-
-### Application URLs
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `APP_BASE_URL` | `http://localhost:8080` | Backend URL for widgets, SCIM, OAuth callbacks, webhooks |
-| `APP_FRONTEND_URL` | `http://localhost:3000` | Frontend URL for email links, Stripe redirects, password reset |
-| `PUBLIC_API_URL` | `http://localhost:8080` | Public URL for API (used by frontend) |
-| `APP_CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Comma-separated allowed CORS origins (must include frontend domain) |
+# Configuration
+
+| Installed with | Where settings go | To apply a change |
+|---|---|---|
+| Docker Compose | `.env` | `docker compose up -d` |
+| Kubernetes files | `k8s/configmap.yaml` and `k8s/secrets.yaml` | `kubectl apply -f k8s/`, then `kubectl rollout restart deployment/backend -n nodeloom` |
+| Helm | `config` and `secrets` in `my-values.yaml` | `helm upgrade nodeloom ./helm/nodeloom -n nodeloom -f my-values.yaml` |
+
+Names are the same everywhere, except the few marked "Docker Compose only" and the admin API key: it is `APP_ADMIN_API_KEY` in `.env` and `ADMIN_API_KEY` elsewhere.
+
+Provider keys are not settings. You store them in the web app, where they are encrypted.
+
+## Required
+
+| Setting | Purpose |
+|---|---|
+| `NODELOOM_LICENSE_KEY` | From NodeLoom |
+| `MACHINE_ID` | Any fixed value. Tells the license server that this is still the same installation. Never change it |
+| `APP_ENCRYPTION_KEY` | Protects stored provider keys. At least 32 characters. [Keep a copy elsewhere](backup-restore.md) |
+| `JWT_SECRET` | Signs logins. At least 32 characters |
+| `APP_ADMIN_API_KEY` / `ADMIN_API_KEY` | Protects the admin API. At least 20 characters |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | The first person who can log in. Only used while there are no users |
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Docker Compose only. In Kubernetes they are `DATABASE_PASSWORD` and `SPRING_DATA_REDIS_PASSWORD`, in Helm `postgresql.auth.password` and `redis.auth.password` |
+
+Create secrets with `openssl rand -base64 32`. The backend refuses to start with secrets that are short, repetitive or look like an example.
+
+Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
+
+## Address
+
+| Setting | Purpose |
+|---|---|
+| `APP_BASE_URL`, `APP_FRONTEND_URL` | Your address, without a slash at the end. Used in emails and company login. Your identity provider sends people back to this address |
+| `APP_CORS_ALLOWED_ORIGINS` | The same address |
+| `APP_COOKIE_SECURE` | `true` with HTTPS. With plain HTTP, logging in only works with `false` |
+| `APP_SECURITY_CLIENT_IP_HEADER` | Leave it empty. The included nginx and the NGINX ingress controller already find the caller's address, see [Client addresses](security.md#client-addresses). It is only for a backend that sits right behind a service such as Cloudflare, without nginx in between. Then it names the header that service always sets itself, such as `CF-Connecting-IP`, and `APP_SECURITY_TRUSTED_PROXIES` the addresses of that service |
+
+## Key firewall
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `GATEWAY_OPENAI_URL` | `https://api.openai.com` | Where OpenAI calls go |
+| `GATEWAY_ANTHROPIC_URL` | `https://api.anthropic.com` | Where Claude calls go |
+| `GATEWAY_MAX_REQUEST_MEGABYTES` | `32` | Larger requests are refused |
+| `GATEWAY_RESPONSE_TIMEOUT` | `10m` | How long a provider may take to begin answering |
+| `GATEWAY_IDLE_TIMEOUT` | `5m` | How long an answer may pause |
+| `GATEWAY_APPROVAL_VALIDITY` | `24h` | How long an approval for a tool call can be used |
+| `GATEWAY_PRIVATE_HOSTS` | empty | Hosts in your own network that tool servers and other AI providers may use: names, separated by commas. Other private addresses are refused |
+| `GATEWAY_EXTRA_OPENAI_FIELDS`, `GATEWAY_EXTRA_ANTHROPIC_FIELDS` | empty | Request fields that are newer than your NodeLoom version, separated by commas. Unknown fields are refused, because they could get around your limits. Only add fields you have checked |
+
+If you raise the size or a timeout, raise it in the proxy as well: `nginx/locations.conf`, `k8s/ingress.yaml` or `ingress.gatewayAnnotations` in Helm.
+
+## Email
+
+Invitations, password resets and alerts need email. Set it here, or in the web app under Settings, SMTP.
+
+| Setting | Default |
+|---|---|
+| `APP_EMAIL_ENABLED` | `false` |
+| `APP_EMAIL_FROM` | `noreply@nodeloom.io`. Use an address of your own |
+| `APP_SMTP_HOST` | empty |
+| `APP_SMTP_PORT` | `587` |
+| `APP_SMTP_USERNAME`, `APP_SMTP_PASSWORD` | empty |
+| `APP_SMTP_ENCRYPTION` | `STARTTLS`, also `SSL` or `NONE` |
+| `APP_SMTP_AUTH_ENABLED` | `true` |
+
+`APP_EMAIL_ENABLED` must be `true` in both cases.
+
+## Database, users and logs
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `POSTGRES_DB`, `POSTGRES_USER` | `nodeloom` | Docker Compose only. Do not change them after the first start |
+| `HIKARI_MAX_POOL_SIZE` | `20` | Most database connections per backend |
+| `HIKARI_MIN_IDLE` | `5` | Connections kept open |
+| `SCIM_RATE_LIMIT_ENABLED` | `true` | Limits calls from your company directory |
+| `SCIM_RATE_LIMIT_PER_MINUTE` | `60` | That limit |
+| `LOG_LEVEL_APP` | `INFO` | `DEBUG` shows more |
+| `LOG_LEVEL_SECURITY`, `LOG_LEVEL_WEB`, `LOG_LEVEL_SQL` | `WARN` | The same for parts of the backend |
+| `AXIOM_TOKEN`, `AXIOM_DATASET` | empty, `nodeloom-production` | Also sends logs to Axiom |
+
+Company login (SAML and OIDC) and automatic user setup (SCIM) are set up in the web app.
+
+## Docker Compose only
+
+| Setting | Default | Purpose |
+|---|---|---|
+| `NODELOOM_VERSION` | `latest` | Better an exact version |
+| `COMPOSE_PROFILES` | `with-nginx` | Empty turns the included nginx off |
+| `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Ports of the included nginx |
+| `BACKEND_PORT`, `FRONTEND_PORT` | `8080`, `3000` | Only reachable from the server itself |
+| `BACKEND_MEMORY_LIMIT`, `FRONTEND_MEMORY_LIMIT`, `POSTGRES_MEMORY_LIMIT`, `REDIS_MEMORY_LIMIT` | `4G`, `512M`, `4G`, `1G` | Memory limits |
+
+## Your own reverse proxy
+
+With Docker Compose, set `COMPOSE_PROFILES=` and run your proxy on the same server. Send requests like this, all on one host name:
+
+| Path | To |
+|---|---|
+| `/gw/` | Backend, port 8080 |
+| `/api/` | Backend, port 8080 |
+| `/actuator/health` (only exactly this) | Backend, port 8080 |
+| everything else | Web app, port 3000 |
 
-> **Important**: `APP_BASE_URL` and `APP_FRONTEND_URL` must be set to your actual domains in production. Email links, OAuth callbacks, and webhook URLs will be broken if these are wrong.
+Your proxy must also:
 
-### Proxy / Network
+- pass `/gw/` answers on as they arrive, without collecting them first (in nginx `proxy_buffering off`, `proxy_request_buffering off`, HTTP/1.1)
+- wait at least 15 minutes on `/gw/`
+- accept requests of 40 MB on `/gw/`
+- **replace** the headers `X-Forwarded-For` and `X-Forwarded-Proto` with its own values, and remove `CF-Connecting-IP`, `X-Real-IP` and `Forwarded`. Otherwise callers can pretend to be at another address. See [Client addresses](security.md#client-addresses)
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `FORWARD_HEADERS_STRATEGY` | `NATIVE` (self-hosted) | How to handle proxy headers. Set to `NATIVE` when behind nginx, ALB, or any reverse proxy. Set to `NONE` for direct access. |
-
-### Database Configuration
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `POSTGRES_DB` | `nodeloom` | Database name |
-| `POSTGRES_USER` | `nodeloom` | Database user |
-| `POSTGRES_PASSWORD` | - | Database password (required) |
-| `POSTGRES_PORT` | `5432` | PostgreSQL port |
-| `HIKARI_MAX_POOL_SIZE` | `20` | Maximum database connections |
-| `HIKARI_MIN_IDLE` | `5` | Minimum idle connections |
-
-### Redis Configuration
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `REDIS_PASSWORD` | - | Redis password (required) |
-| `REDIS_PORT` | `6379` | Redis port |
-
-### Application Ports
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BACKEND_PORT` | `8080` | Backend API port |
-| `FRONTEND_PORT` | `3000` | Frontend port |
-
-### AI Provider Configuration
-
-| Variable | Description |
-|----------|-------------|
-| `OPENAI_API_KEY` | OpenAI API key for GPT models |
-| `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
-| `GOOGLE_AI_API_KEY` | Google AI API key for Gemini models |
-| `AZURE_OPENAI_API_KEY` | Azure OpenAI API key |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI endpoint URL |
-
-### OAuth Configuration
-
-NodeLoom supports 12 OAuth providers for one-click credential connections. Configure via environment variables or via **Settings > OAuth Providers** in the UI (database configuration takes precedence over env vars).
-
-| Provider | Client ID Variable | Client Secret Variable |
-|----------|-------------------|----------------------|
-| Google (Gmail, Sheets, Drive, Calendar, Docs) | `GOOGLE_CLIENT_ID` | `GOOGLE_CLIENT_SECRET` |
-| GitHub | `GITHUB_CLIENT_ID` | `GITHUB_CLIENT_SECRET` |
-| Slack | `SLACK_CLIENT_ID` | `SLACK_CLIENT_SECRET` |
-| Microsoft (Outlook, Teams, OneDrive, SharePoint) | `MICROSOFT_CLIENT_ID` | `MICROSOFT_CLIENT_SECRET` |
-| Salesforce | `SALESFORCE_CLIENT_ID` | `SALESFORCE_CLIENT_SECRET` |
-| HubSpot | `HUBSPOT_CLIENT_ID` | `HUBSPOT_CLIENT_SECRET` |
-| Shopify | `SHOPIFY_CLIENT_ID` | `SHOPIFY_CLIENT_SECRET` |
-| Zoom | `ZOOM_CLIENT_ID` | `ZOOM_CLIENT_SECRET` |
-| Asana | `ASANA_CLIENT_ID` | `ASANA_CLIENT_SECRET` |
-| Linear | `LINEAR_CLIENT_ID` | `LINEAR_CLIENT_SECRET` |
-| Jira | `JIRA_CLIENT_ID` | `JIRA_CLIENT_SECRET` |
-| Notion | `NOTION_CLIENT_ID` | `NOTION_CLIENT_SECRET` |
-
-> **Tip**: For self-hosted deployments, you can configure OAuth providers via the admin UI at **Settings > OAuth Providers** instead of using environment variables. This allows adding/changing providers without restarting.
-
-### CAPTCHA Configuration (Cloudflare Turnstile)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `CAPTCHA_ENABLED` | `false` | Enable CAPTCHA on registration |
-| `CAPTCHA_SITE_KEY` | - | Cloudflare Turnstile site key |
-| `CAPTCHA_SECRET_KEY` | - | Cloudflare Turnstile secret key |
-| `CAPTCHA_VERIFY_URL` | Turnstile URL | CAPTCHA verification endpoint |
-
-### Stripe Configuration (Billing)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `STRIPE_ENABLED` | `false` | Enable Stripe billing |
-| `STRIPE_SECRET_KEY` | - | Stripe secret key |
-| `STRIPE_WEBHOOK_SECRET` | - | Stripe webhook secret |
-
-### Sandbox Execution
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `SANDBOX_ENABLED` | `false` | Enable sandboxed code execution in Docker containers |
-| `SANDBOX_DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker socket path |
-| `SANDBOX_PULL_IMAGES` | `true` | Auto-pull Docker images for sandbox |
-
-### SCIM Rate Limiting
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `SCIM_RATE_LIMIT_ENABLED` | `true` | Enable rate limiting for SCIM 2.0 endpoints |
-| `SCIM_RATE_LIMIT_PER_MINUTE` | `60` | Maximum SCIM requests per minute per team |
-
-### License Settings (Advanced)
-
-The license validation URL and cryptographic signature verification are hardcoded in the self-hosted backend image. Cache TTL and grace period are capped by the binary to prevent bypass.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MACHINE_ID` | auto-generated | Machine identifier for license binding |
-
-### Logging Configuration
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOG_LEVEL_APP` | `INFO` | Application log level |
-| `LOG_LEVEL_SECURITY` | `WARN` | Spring Security log level |
-| `LOG_LEVEL_WEB` | `WARN` | Spring Web/HTTP log level |
-| `LOG_LEVEL_SQL` | `WARN` | Hibernate SQL log level |
-| `AXIOM_TOKEN` | - | Axiom API token for cloud log shipping (no-ops when unset) |
-| `AXIOM_DATASET` | `nodeloom-production` | Axiom dataset name |
-
-> **Axiom Integration**: Set `AXIOM_TOKEN` and `AXIOM_DATASET` to ship logs to [Axiom](https://axiom.co) for cloud-based log aggregation. When not configured, logs go to stdout only.
-
-### Memory Limits (Docker Compose)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BACKEND_MEMORY_LIMIT` | `4G` | Backend container memory limit |
-| `FRONTEND_MEMORY_LIMIT` | `512M` | Frontend container memory limit |
-| `POSTGRES_MEMORY_LIMIT` | `4G` | PostgreSQL container memory limit |
-| `REDIS_MEMORY_LIMIT` | `1G` | Redis container memory limit |
-
-### Agent Discovery
-
-Agent Discovery automatically finds AI agents across your infrastructure through 6 channels:
-
-| Source | What It Discovers | Configuration |
-|--------|-------------------|---------------|
-| SDK Telemetry | Agents instrumented with NodeLoom SDKs | Automatic (no config needed) |
-| AWS Bedrock | Bedrock agents and foundation models | UI: Agent Inventory → Integrations |
-| Azure AI | Azure OpenAI deployments and models | UI: Agent Inventory → Integrations |
-| GCP Vertex AI | Vertex AI endpoints and models | UI: Agent Inventory → Integrations |
-| GitHub | Repositories using AI frameworks | UI: Agent Inventory → Integrations |
-| Anthropic Managed Agents | Managed Agents, models, tools, MCP servers | UI: Agent Inventory → Integrations |
-
-All discovery source credentials are stored encrypted in the database. No environment variables are required.
-
-**Optional:** To override the Anthropic API base URL (e.g., for a proxy):
-
-```bash
-APP_ANTHROPIC_API_BASE=https://api.anthropic.com  # default
-```
-
-Agent risk scores are auto-calculated hourly and on every agent registration/update.
-
-### SIEM Export
-
-Export audit logs to external SIEM systems. Configured through the UI at **Audit → SIEM Export**.
-
-Supported targets:
-- **Splunk** (HEC endpoint)
-- **Datadog** (Logs API)
-- **Elasticsearch** (Bulk API)
-- **Custom Webhook** (any HTTP endpoint)
-
-No environment variables are required — all configuration (URLs, tokens, auth) is stored encrypted in the database.
-
-### SSRF Protection
-
-SSRF (Server-Side Request Forgery) protection validates outbound HTTP requests to block private, loopback, and cloud metadata IP addresses. Enabled by default.
-
-```bash
-APP_SSRF_PROTECTION_ENABLED=true  # default; set to false only for local development
-```
-
-**Do not disable in production.** This protects against attacks targeting internal services via SIEM export URLs, webhook endpoints, and OAuth callbacks.
-
-## Kubernetes Configuration
-
-### Resource Limits
-
-Default resource configuration in `values.yaml`:
-
-```yaml
-backend:
-  resources:
-    requests:
-      cpu: "500m"
-      memory: "1Gi"
-    limits:
-      cpu: "2"
-      memory: "4Gi"
-
-frontend:
-  resources:
-    requests:
-      cpu: "100m"
-      memory: "256Mi"
-    limits:
-      cpu: "500m"
-      memory: "512Mi"
-
-postgresql:
-  resources:
-    requests:
-      cpu: "500m"
-      memory: "1Gi"
-    limits:
-      cpu: "2"
-      memory: "4Gi"
-```
-
-### Autoscaling
-
-```yaml
-backend:
-  autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 10
-    targetCPUUtilization: 70
-    targetMemoryUtilization: 80
-```
-
-### Persistence
-
-```yaml
-postgresql:
-  persistence:
-    enabled: true
-    size: 50Gi
-    storageClass: ""  # Use default
-```
-
-## Network Configuration
-
-### Ingress
-
-Configure ingress hosts in `values.yaml`:
-
-```yaml
-ingress:
-  enabled: true
-  className: nginx
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
-  hosts:
-    - host: app.yourdomain.com
-      paths:
-        - path: /
-          service: frontend
-    - host: api.yourdomain.com
-      paths:
-        - path: /
-          service: backend
-  tls:
-    - secretName: nodeloom-tls
-      hosts:
-        - app.yourdomain.com
-        - api.yourdomain.com
-```
-
-### WebSocket Support
-
-The ingress is configured for WebSocket support with these annotations:
-```yaml
-nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
-nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
-nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
-```
-
-## Security Configuration
-
-See [Security Guide](security.md) for:
-- TLS/HTTPS setup
-- Network policies
-- Secret management
-- RBAC configuration
-- Encryption key management
+`nginx/locations.conf` does all of this and is a good starting point.

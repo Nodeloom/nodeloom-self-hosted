@@ -1,5 +1,4 @@
-# Default values for NodeLoom
-# This is a YAML-formatted file.
+# Settings of the NodeLoom chart. Put your own values in my-values.yaml, only what differs.
 
 # Global settings
 global:
@@ -49,7 +48,7 @@ postgresql:
   auth:
     database: nodeloom
     username: nodeloom
-    # Set via --set postgresql.auth.password=xxx
+    # REQUIRED: create with: openssl rand -base64 32
     password: ""
   persistence:
     enabled: true
@@ -68,7 +67,7 @@ redis:
   enabled: true
   image: redis:7-alpine
   auth:
-    # Set via --set redis.auth.password=xxx
+    # REQUIRED: create with: openssl rand -base64 32
     password: ""
   resources:
     requests:
@@ -78,125 +77,111 @@ redis:
       cpu: "500m"
       memory: "1Gi"
 
-# Ingress configuration
+# Where people and apps reach NodeLoom
 ingress:
   enabled: true
   className: nginx
+  host: nodeloom.yourdomain.com
+  # Name of the secret with the certificate. Empty means plain HTTP, which is only fit for a test.
+  tlsSecret: nodeloom-tls
+  # For web app and API. The notes here and below are for the NGINX ingress controller. With another
+  # one, set the same things its own way: docs/configuration.md lists what is needed.
   annotations:
-    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
-  hosts:
-    - host: app.yourdomain.com
-      paths:
-        - path: /
-          service: frontend
-    - host: api.yourdomain.com
-      paths:
-        - path: /
-          service: backend
-  tls: []
-  #  - secretName: nodeloom-tls
-  #    hosts:
-  #      - app.yourdomain.com
-  #      - api.yourdomain.com
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    # cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  # For the key firewall. Answers must reach the app piece by piece, and may take minutes.
+  gatewayAnnotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    # More than GATEWAY_MAX_REQUEST_MEGABYTES
+    nginx.ingress.kubernetes.io/proxy-body-size: "40m"
+    # Longer than GATEWAY_RESPONSE_TIMEOUT and GATEWAY_IDLE_TIMEOUT
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
 
-# Secrets - REQUIRED: Set these values!
+# Secrets of the backend, by the names used in docs/configuration.md
 secrets:
-  # REQUIRED: Encryption key for credential storage (AES-256-GCM)
-  # Generate with: openssl rand -base64 32
-  appEncryptionKey: ""
-  # REQUIRED: JWT signing secret (min 256 bits)
-  # Generate with: openssl rand -base64 64
-  jwtSecret: ""
-  # REQUIRED: Admin API key for backoffice communication
-  # Generate with: openssl rand -base64 32
-  adminApiKey: ""
-  # REQUIRED: License key (obtain from NodeLoom)
-  licenseKey: ""
-  # REQUIRED: Initial admin credentials (first startup only)
-  adminEmail: "admin@yourcompany.com"
-  adminPassword: ""
+  # REQUIRED: from NodeLoom, in the form NL-XXXXX-XXXXX-XXXXX-XXXXX
+  NODELOOM_LICENSE_KEY: ""
+  # REQUIRED: protects the stored provider keys. Create with: openssl rand -base64 32
+  # Keep a copy outside the cluster. Without it the stored keys can't be read any more.
+  APP_ENCRYPTION_KEY: ""
+  # REQUIRED: create with: openssl rand -base64 32
+  JWT_SECRET: ""
+  # REQUIRED: create with: openssl rand -base64 32
+  ADMIN_API_KEY: ""
+  # REQUIRED: the first person who can log in. Only used while there are no users.
+  ADMIN_EMAIL: ""
+  ADMIN_PASSWORD: ""
+  # Only while changing APP_ENCRYPTION_KEY (see docs/security.md)
+  APP_ENCRYPTION_KEY_PREVIOUS: ""
+  # Optional
+  APP_SMTP_PASSWORD: ""
+  AXIOM_TOKEN: ""
 
-  # AI Provider API keys (optional)
-  openaiApiKey: ""
-  anthropicApiKey: ""
-  googleAiApiKey: ""
-  azureOpenaiApiKey: ""
-  azureOpenaiEndpoint: ""
-
-  # OAuth credentials (optional)
-  googleClientId: ""
-  googleClientSecret: ""
-  githubClientId: ""
-  githubClientSecret: ""
-  slackClientId: ""
-  slackClientSecret: ""
-  microsoftClientId: ""
-  microsoftClientSecret: ""
-  salesforceClientId: ""
-  salesforceClientSecret: ""
-  hubspotClientId: ""
-  hubspotClientSecret: ""
-  shopifyClientId: ""
-  shopifyClientSecret: ""
-  zoomClientId: ""
-  zoomClientSecret: ""
-  asanaClientId: ""
-  asanaClientSecret: ""
-  linearClientId: ""
-  linearClientSecret: ""
-  jiraClientId: ""
-  jiraClientSecret: ""
-  notionClientId: ""
-  notionClientSecret: ""
-
-  # CAPTCHA (optional)
-  captchaSiteKey: ""
-  captchaSecretKey: ""
-
-  # Stripe (optional)
-  stripeSecretKey: ""
-  stripeWebhookSecret: ""
-
-  # Axiom logging (optional)
-  axiomToken: ""
-
-# Application configuration
+# Settings of the backend, by the names used in docs/configuration.md
 config:
-  # Application URLs (REQUIRED - change to your actual domains)
-  appBaseUrl: "https://api.yourdomain.com"
-  appFrontendUrl: "https://app.yourdomain.com"
-  corsAllowedOrigins: "https://app.yourdomain.com"
+  # REQUIRED: your own address, also in ingress.host. Web app, API and key firewall share it.
+  APP_BASE_URL: "https://nodeloom.yourdomain.com"
+  APP_FRONTEND_URL: "https://nodeloom.yourdomain.com"
+  APP_CORS_ALLOWED_ORIGINS: "https://nodeloom.yourdomain.com"
+  APP_COOKIE_SECURE: "true"
 
-  # Proxy (NATIVE when behind ingress/LB)
-  forwardHeadersStrategy: "NATIVE"
+  # REQUIRED: any fixed value, the same for all copies of the backend. It tells the license server that this
+  # is one installation, so never change it. Create with: openssl rand -hex 16
+  MACHINE_ID: ""
 
-  # Self-hosted mode
-  deploymentMode: "SELF_HOSTED"
-  licenseValidationEnabled: "true"
-  # License validation URL, cache TTL, grace period, and signature verification
-  # are hardcoded in the self-hosted backend image.
+  # License
+  DEPLOYMENT_MODE: "SELF_HOSTED"
+  LICENSE_VALIDATION_ENABLED: "true"
+  LICENSE_SIGNING_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAn5KKe59w7+et/xy0TZrJ6OCGg152Do10rm4tMxjDxEb2AgWQqldnAjwydda577JZSeNq3bxFiXn7yuIosQfKpB4KRtgyhb3b3ewsq0udttVMxTpfMINn0wnWsZXI+M6bzyuIPpLCTNLyyHH3DvFSwT1Ocxq2W276fSkRxkymRy6L9l3DBguwSo8HkNDqoV40QCAjdWpzzqN/Y1dBgfczMnC76UUQDhC7GJtRTusZ9YdBRkhCpPfBjauqnQT6+jmCYZw4UEdC781p6XUZvdJIU1d/7DktY5p6bBAiRlU+QJl0hGv3Agj7j6GZ93FbBt9+4seOqZkcnsU0V4KMSqzIDQIDAQAB"
 
-  # Features
-  captchaEnabled: "false"
-  captchaVerifyUrl: "https://challenges.cloudflare.com/turnstile/v0/siteverify"
-  stripeEnabled: "false"
-  sandboxEnabled: "false"
-  sandboxPullImages: "true"
-  scimRateLimitEnabled: "true"
-  scimRateLimitPerMinute: "60"
+  # Database connections
+  HIKARI_MAX_POOL_SIZE: "20"
+  HIKARI_MIN_IDLE: "5"
 
-  # Connection pool
-  hikariMaxPoolSize: "20"
-  hikariMinIdle: "5"
+  # The caller's address comes from the ingress, which must replace these headers itself. The second
+  # line makes sure nothing else a caller sends can change it. See docs/security.md.
+  FORWARD_HEADERS_STRATEGY: "NATIVE"
+  APP_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32"
+  APP_SECURITY_CLIENT_IP_HEADER: ""
 
-  # Logging
-  logLevelApp: "INFO"
-  logLevelSecurity: "WARN"
-  logLevelWeb: "WARN"
-  logLevelSql: "WARN"
-  axiomDataset: "nodeloom-production"
+  # Key firewall
+  GATEWAY_OPENAI_URL: "https://api.openai.com"
+  GATEWAY_ANTHROPIC_URL: "https://api.anthropic.com"
+  GATEWAY_MAX_REQUEST_MEGABYTES: "32"
+  GATEWAY_RESPONSE_TIMEOUT: "10m"
+  GATEWAY_IDLE_TIMEOUT: "5m"
+  GATEWAY_APPROVAL_VALIDITY: "24h"
+  GATEWAY_PRIVATE_HOSTS: ""
+  GATEWAY_EXTRA_OPENAI_FIELDS: ""
+  GATEWAY_EXTRA_ANTHROPIC_FIELDS: ""
+
+  # Email, needed for invitations, password resets and alerts
+  APP_EMAIL_ENABLED: "false"
+  APP_EMAIL_FROM: "nodeloom@yourdomain.com"
+  APP_SMTP_HOST: ""
+  APP_SMTP_PORT: "587"
+  APP_SMTP_USERNAME: ""
+  APP_SMTP_ENCRYPTION: "STARTTLS"
+  APP_SMTP_AUTH_ENABLED: "true"
+
+  SCIM_RATE_LIMIT_ENABLED: "true"
+  SCIM_RATE_LIMIT_PER_MINUTE: "60"
+
+  LOG_LEVEL_APP: "INFO"
+  LOG_LEVEL_SECURITY: "WARN"
+  LOG_LEVEL_WEB: "WARN"
+  LOG_LEVEL_SQL: "WARN"
+  AXIOM_DATASET: "nodeloom-production"
+
+  SPRING_PROFILES_ACTIVE: "production"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70"
+  # When stopping, running answers get this long to finish
+  SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: "2m"
 
 # Service account
 serviceAccount:
@@ -204,14 +189,17 @@ serviceAccount:
   name: nodeloom
   annotations: {}
 
-# Pod security context
+# Backend and web app
 podSecurityContext:
-  fsGroup: 1000
-
-# Container security context
-securityContext:
   runAsNonRoot: true
   runAsUser: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
 
 # Node selector
 nodeSelector: {}

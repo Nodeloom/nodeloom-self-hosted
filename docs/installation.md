@@ -1,235 +1,92 @@
-# Installation Guide
+# Installation
 
-This guide covers the complete installation of NodeLoom on your own infrastructure.
+You need a license key from NodeLoom, in the form `NL-XXXXX-XXXXX-XXXXX-XXXXX`. The [README](../README.md#what-you-need) lists the hardware and software.
 
-## Prerequisites
+Web app, API and key firewall share **one address**, such as `https://nodeloom.yourdomain.com`. Separate addresses for them do not work.
 
-### Hardware Requirements
+## Docker Compose
 
-| Environment | CPU | RAM | Storage |
-|-------------|-----|-----|---------|
-| Development | 2 cores | 4 GB | 20 GB |
-| Small Team (1-10 users) | 4 cores | 8 GB | 50 GB |
-| Production (10-100 users) | 8 cores | 16 GB | 100 GB |
-| Enterprise (100+ users) | 16+ cores | 32+ GB | 500+ GB |
-
-### Software Requirements
-
-**Docker Compose Deployment:**
-- Docker Engine 24.0+
-- Docker Compose 2.20+
-
-**Kubernetes Deployment:**
-- Kubernetes 1.28+
-- kubectl configured
-- Helm 3.12+ (optional)
-- Nginx Ingress Controller
-- cert-manager (for TLS, optional)
-
-## Installation Methods
-
-### Method 1: Docker Compose (Recommended for Small Teams)
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
-   cd nodeloom-self-hosted
-   ```
-
-2. **Create configuration:**
-   ```bash
-   cp .env.example .env
-   ```
-
-3. **Generate secrets:**
-   ```bash
-   # Generate JWT secret
-   echo "JWT_SECRET=$(openssl rand -base64 64 | tr -d '\n')" >> .env
-
-   # Generate database password
-   echo "POSTGRES_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')" >> .env
-
-   # Generate Redis password
-   echo "REDIS_PASSWORD=$(openssl rand -base64 32 | tr -d '\n')" >> .env
-   ```
-
-4. **Configure AI providers (optional):**
-   Edit `.env` and add your API keys:
-   ```
-   OPENAI_API_KEY=sk-...
-   ANTHROPIC_API_KEY=sk-ant-...
-   ```
-
-5. **Authenticate to the Docker registry:**
-   NodeLoom images are hosted on GitHub Container Registry. Authenticate using your license key:
-   ```bash
-   curl -s https://backoffice.nodeloom.io/api/registry/auth \
-     -H "Content-Type: application/json" \
-     -d "{\"licenseKey\":\"$NODELOOM_LICENSE_KEY\"}" | \
-     jq -r .token | docker login ghcr.io -u nodeloom --password-stdin
-   ```
-   This uses your license key to obtain a registry token. The token is cached locally by Docker — you only need to do this once per machine (or after the token expires).
-
-   > **Note:** If you don't have `jq` installed, you can extract the token manually:
-   > ```bash
-   > curl -s https://backoffice.nodeloom.io/api/registry/auth \
-   >   -H "Content-Type: application/json" \
-   >   -d '{"licenseKey":"NL-XXXXX-XXXXX-XXXXX-XXXXX"}'
-   > ```
-   > Copy the `token` value from the response and run:
-   > ```bash
-   > docker login ghcr.io -u nodeloom -p <token>
-   > ```
-
-6. **Start services:**
-   ```bash
-   docker-compose --profile with-nginx up -d
-   ```
-   This starts PostgreSQL, Redis, the backend, frontend, and an nginx reverse proxy. The nginx proxy serves both the frontend and API on a single origin (port 80), which is required for the browser's security policies to work correctly.
-
-   > **Note:** If port 80 is already in use, you can change it in `docker-compose.yml` under the nginx service ports.
-
-7. **Verify installation:**
-   ```bash
-   # Check all containers are running
-   docker-compose --profile with-nginx ps
-
-   # Check backend health
-   curl http://localhost/actuator/health
-
-   # Access the application
-   open http://localhost
-   ```
-
-### Method 2: Kubernetes (Recommended for Production)
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
-   cd nodeloom-self-hosted
-   ```
-
-2. **Create namespace:**
-   ```bash
-   kubectl apply -f k8s/namespace.yaml
-   ```
-
-3. **Configure secrets:**
-   ```bash
-   # Edit secrets with your values
-   vim k8s/secrets.yaml
-
-   # Apply secrets
-   kubectl apply -f k8s/secrets.yaml
-   ```
-
-4. **Deploy components:**
-   ```bash
-   kubectl apply -f k8s/configmap.yaml
-   kubectl apply -f k8s/postgres.yaml
-   kubectl apply -f k8s/redis.yaml
-   kubectl apply -f k8s/backend.yaml
-   kubectl apply -f k8s/frontend.yaml
-   kubectl apply -f k8s/ingress.yaml
-   ```
-
-5. **Verify deployment:**
-   ```bash
-   kubectl get pods -n nodeloom
-   kubectl get svc -n nodeloom
-   ```
-
-### Method 3: Helm Chart
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
-   cd nodeloom-self-hosted
-   ```
-
-2. **Create values override:**
-   ```bash
-   cp helm/nodeloom/values.yaml my-values.yaml
-   ```
-
-3. **Edit configuration:**
-   ```yaml
-   # my-values.yaml
-   secrets:
-     jwtSecret: "your-256-bit-secret"
-
-   postgresql:
-     auth:
-       password: "secure-postgres-password"
-
-   redis:
-     auth:
-       password: "secure-redis-password"
-
-   ingress:
-     hosts:
-       - host: app.yourdomain.com
-         paths:
-           - path: /
-             service: frontend
-       - host: api.yourdomain.com
-         paths:
-           - path: /
-             service: backend
-   ```
-
-4. **Install:**
-   ```bash
-   helm install nodeloom ./helm/nodeloom \
-     --namespace nodeloom \
-     --create-namespace \
-     -f my-values.yaml
-   ```
-
-5. **Verify:**
-   ```bash
-   helm status nodeloom -n nodeloom
-   kubectl get pods -n nodeloom
-   ```
-
-## Post-Installation
-
-### Initial Login
-
-1. Access the application at your configured URL (default: `http://localhost:3000`)
-2. Log in with the `ADMIN_EMAIL` and `ADMIN_PASSWORD` configured in your `.env` file
-3. **Change your password** via Settings > Security (recommended)
-4. Configure OAuth providers via Settings > OAuth Providers (optional)
-5. Invite additional users via Settings > Team, or configure SSO
-
-> **Note**: Public registration is disabled in self-hosted mode. Users are added via admin invitation or SSO/SCIM provisioning.
-
-### Configure DNS
-
-Point your domain to your server/load balancer:
-- `app.yourdomain.com` → Frontend
-- `api.yourdomain.com` → Backend
-
-### Enable TLS/HTTPS
-
-See [Security Guide](security.md) for TLS configuration.
-
-## Troubleshooting
-
-### Common Issues
-
-**Containers not starting:**
 ```bash
-docker-compose logs backend
-docker-compose logs postgres
+git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
+cd nodeloom-self-hosted
+./scripts/create-env.sh
 ```
 
-**Database connection errors:**
-- Verify PostgreSQL is healthy: `docker-compose ps postgres`
-- Check credentials in `.env`
+In `.env`, fill in `NODELOOM_LICENSE_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. If other computers will connect, also set the three addresses (`APP_BASE_URL`, `APP_FRONTEND_URL`, `APP_CORS_ALLOWED_ORIGINS`) and set up [HTTPS](security.md#https). Then:
 
-**API not responding:**
-- Check backend logs: `docker-compose logs backend`
-- Verify JWT_SECRET is set
+```bash
+docker compose up -d
+docker compose ps
+```
 
-See [Troubleshooting Guide](troubleshooting.md) for more solutions.
+Wait until the backend is `healthy`, then open your address. The included nginx answers on ports 80 and 443. The database, Redis, the backend and the web app can't be reached from other computers directly.
+
+## Kubernetes
+
+1. Get the files:
+   ```bash
+   git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
+   cd nodeloom-self-hosted
+   ```
+2. In `k8s/secrets.yaml`, replace every `CHANGE_ME`.
+3. In `k8s/configmap.yaml`, set the three addresses and `MACHINE_ID`.
+4. In `k8s/ingress.yaml`, replace `nodeloom.yourdomain.com` in both parts, and provide the certificate as the secret `nodeloom-tls`.
+5. Start it:
+   ```bash
+   kubectl apply -f k8s/namespace.yaml
+   kubectl apply -f k8s/
+   kubectl rollout status deployment/backend -n nodeloom
+   ```
+
+The ingress notes are for the NGINX ingress controller. For another one, see [Your own reverse proxy](configuration.md#your-own-reverse-proxy).
+
+## Helm
+
+Create `my-values.yaml`:
+
+```yaml
+ingress:
+  host: nodeloom.yourdomain.com
+
+postgresql:
+  auth:
+    password: ""            # openssl rand -base64 32
+redis:
+  auth:
+    password: ""            # openssl rand -base64 32
+
+secrets:
+  NODELOOM_LICENSE_KEY: ""
+  APP_ENCRYPTION_KEY: ""    # openssl rand -base64 32
+  JWT_SECRET: ""            # openssl rand -base64 32
+  ADMIN_API_KEY: ""         # openssl rand -base64 32
+  ADMIN_EMAIL: ""
+  ADMIN_PASSWORD: ""
+
+config:
+  MACHINE_ID: ""            # openssl rand -hex 16
+  APP_BASE_URL: https://nodeloom.yourdomain.com
+  APP_FRONTEND_URL: https://nodeloom.yourdomain.com
+  APP_CORS_ALLOWED_ORIGINS: https://nodeloom.yourdomain.com
+```
+
+Fill in the empty values, provide the certificate as the secret `nodeloom-tls`, then:
+
+```bash
+helm install nodeloom ./helm/nodeloom --namespace nodeloom --create-namespace -f my-values.yaml
+kubectl rollout status deployment/nodeloom-backend -n nodeloom
+```
+
+Keep `my-values.yaml` private. It contains your secrets.
+
+## First steps
+
+1. Log in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Change the password under Settings, Security. The two settings are ignored once a user exists, but Docker Compose still needs them to be filled in.
+2. Set up [email](configuration.md#email), so invitations, password resets and alerts can be sent.
+3. Invite your team under Settings, Team. Nobody can sign up on their own.
+4. Store a provider key, create a pass and make a test call:
+   ```bash
+   curl https://nodeloom.yourdomain.com/gw/openai/v1/models -H "Authorization: Bearer YOUR_PASS"
+   ```
+5. Set up [backups](backup-restore.md).
+6. Once every app uses a pass, create a new key at the provider, store it in NodeLoom and delete the old one there. Only then is it certain that nothing goes around the firewall.

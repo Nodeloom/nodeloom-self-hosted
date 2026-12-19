@@ -1,200 +1,48 @@
-# Backup & Restore Guide
+# Backup and restore
 
-Protect your NodeLoom data with regular backups.
+Keep three things:
 
-## What to Backup
+1. **The database.** Everything except settings is in it.
+2. **`APP_ENCRYPTION_KEY`.** Without it, nobody can read the provider keys in a backup, not even NodeLoom. Keep it apart from the backups: whoever has both has your keys.
+3. **Your settings**: `.env` and the changes you made to the files in this repository, or `my-values.yaml`.
 
-| Component | Data | Priority |
-|-----------|------|----------|
-| PostgreSQL | Workflows, users, credentials, audit logs | **Critical** |
-| Redis | Session cache, rate limits | Low (regenerated) |
-| Files | Uploaded files, workflow attachments | Medium |
+Redis only holds short-lived data and needs no backup.
 
-## Docker Compose Backups
-
-### Database Backup
-
-**Manual backup:**
-```bash
-# Create backup
-docker-compose exec postgres pg_dump -U nodeloom nodeloom > backup_$(date +%Y%m%d_%H%M%S).sql
-
-# Compressed backup
-docker-compose exec postgres pg_dump -U nodeloom nodeloom | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz
-```
-
-**Automated backup script:**
-```bash
-#!/bin/bash
-# scripts/backup.sh
-
-BACKUP_DIR="/path/to/backups"
-RETENTION_DAYS=30
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-
-# Create backup directory
-mkdir -p $BACKUP_DIR
-
-# Backup PostgreSQL
-docker-compose exec -T postgres pg_dump -U nodeloom nodeloom | gzip > $BACKUP_DIR/nodeloom_$TIMESTAMP.sql.gz
-
-# Backup files volume
-docker run --rm -v nodeloom-self-hosted_postgres_data:/data -v $BACKUP_DIR:/backup alpine tar czf /backup/files_$TIMESTAMP.tar.gz -C /data .
-
-# Remove old backups
-find $BACKUP_DIR -name "*.sql.gz" -mtime +$RETENTION_DAYS -delete
-find $BACKUP_DIR -name "*.tar.gz" -mtime +$RETENTION_DAYS -delete
-
-echo "Backup completed: $BACKUP_DIR/nodeloom_$TIMESTAMP.sql.gz"
-```
-
-**Schedule with cron:**
-```bash
-# Run daily at 2 AM
-0 2 * * * /path/to/scripts/backup.sh >> /var/log/nodeloom-backup.log 2>&1
-```
-
-### Database Restore
+## Make a backup
 
 ```bash
-# Stop the application
-docker-compose stop backend frontend
-
-# Restore from backup
-gunzip -c backup_20240101_120000.sql.gz | docker-compose exec -T postgres psql -U nodeloom nodeloom
-
-# Start the application
-docker-compose start backend frontend
+./scripts/backup.sh                 # into ./backups
+./scripts/backup.sh /mnt/backups
 ```
 
-## Kubernetes Backups
+This works with Docker Compose, the Kubernetes files and Helm. If your namespace is not `nodeloom`, put `NODELOOM_NAMESPACE=yours` in front. A failed backup leaves no file and ends with an error.
 
-### Using kubectl
+Backups older than 30 days in that folder are deleted. Change that with `BACKUP_RETENTION_DAYS`.
 
-**Manual backup:**
-```bash
-# Get PostgreSQL pod name
-PG_POD=$(kubectl get pods -n nodeloom -l app=postgres -o jsonpath='{.items[0].metadata.name}')
+Every night at 2:
 
-# Create backup
-kubectl exec -n nodeloom $PG_POD -- pg_dump -U nodeloom nodeloom | gzip > backup_$(date +%Y%m%d_%H%M%S).sql.gz
+```cron
+0 2 * * * cd /opt/nodeloom-self-hosted && ./scripts/backup.sh /mnt/backups || echo "NodeLoom backup failed" | mail -s "NodeLoom backup" you@yourcompany.com
 ```
 
-### Using Velero (Recommended)
+Copy the backups to another place.
 
-1. **Install Velero:**
-   ```bash
-   velero install \
-     --provider aws \
-     --bucket your-backup-bucket \
-     --secret-file ./credentials-velero
-   ```
-
-2. **Create backup:**
-   ```bash
-   velero backup create nodeloom-backup --include-namespaces nodeloom
-   ```
-
-3. **Schedule backups:**
-   ```bash
-   velero schedule create nodeloom-daily \
-     --schedule="0 2 * * *" \
-     --include-namespaces nodeloom \
-     --ttl 720h
-   ```
-
-4. **Restore:**
-   ```bash
-   velero restore create --from-backup nodeloom-backup
-   ```
-
-### Using CronJob
-
-```yaml
-# k8s/backup-cronjob.yaml
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: postgres-backup
-  namespace: nodeloom
-spec:
-  schedule: "0 2 * * *"
-  jobTemplate:
-    spec:
-      template:
-        spec:
-          containers:
-          - name: backup
-            image: postgres:16
-            command:
-            - /bin/bash
-            - -c
-            - |
-              pg_dump -h postgres -U nodeloom nodeloom | gzip > /backup/nodeloom_$(date +%Y%m%d).sql.gz
-            env:
-            - name: PGPASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: nodeloom-secrets
-                  key: POSTGRES_PASSWORD
-            volumeMounts:
-            - name: backup-volume
-              mountPath: /backup
-          restartPolicy: OnFailure
-          volumes:
-          - name: backup-volume
-            persistentVolumeClaim:
-              claimName: backup-pvc
-```
-
-## Disaster Recovery
-
-### Full Recovery Procedure
-
-1. **Deploy fresh infrastructure:**
-   ```bash
-   kubectl apply -f k8s/namespace.yaml
-   kubectl apply -f k8s/secrets.yaml
-   kubectl apply -f k8s/
-   ```
-
-2. **Wait for PostgreSQL to be ready:**
-   ```bash
-   kubectl wait --for=condition=ready pod -l app=postgres -n nodeloom --timeout=120s
-   ```
-
-3. **Restore database:**
-   ```bash
-   PG_POD=$(kubectl get pods -n nodeloom -l app=postgres -o jsonpath='{.items[0].metadata.name}')
-   gunzip -c backup.sql.gz | kubectl exec -i -n nodeloom $PG_POD -- psql -U nodeloom nodeloom
-   ```
-
-4. **Verify application:**
-   ```bash
-   kubectl get pods -n nodeloom
-   curl https://api.yourdomain.com/actuator/health
-   ```
-
-## Testing Backups
-
-**Always test your backups!**
+## Restore
 
 ```bash
-# Create a test environment
-docker-compose -f docker-compose.yml -f docker-compose.test.yml up -d
-
-# Restore backup to test environment
-gunzip -c backup.sql.gz | docker-compose exec -T postgres psql -U nodeloom nodeloom_test
-
-# Verify data integrity
-docker-compose exec postgres psql -U nodeloom nodeloom_test -c "SELECT COUNT(*) FROM workflows;"
+./scripts/restore.sh backups/nodeloom_20270101_020000.sql.gz
 ```
 
-## Backup Checklist
+This replaces everything in the database. The script first saves the current database, then reads the backup into a new one, and only swaps them if all of it could be read.
 
-- [ ] Daily automated backups configured
-- [ ] Backups stored off-site (different region/cloud)
-- [ ] Backup retention policy defined (30 days recommended)
-- [ ] Restore procedure tested monthly
-- [ ] Backup monitoring/alerting configured
-- [ ] Encryption enabled for backup storage
+The backend must have the `APP_ENCRYPTION_KEY` the backup was made with. If you have changed it since, put the old key into `APP_ENCRYPTION_KEY_PREVIOUS` before you start (see [Change the encryption key](security.md#change-the-encryption-key)).
+
+NodeLoom can read backups from the same or an older version, not from a newer one.
+
+## On a new server
+
+1. [Install](installation.md) the version you had, with your saved settings, including `APP_ENCRYPTION_KEY` and `MACHINE_ID`. Do not run two servers with one license at the same time.
+2. Wait until the backend is healthy, then restore.
+3. Log in, and make a test call with a pass.
+
+Try this once before you need it.

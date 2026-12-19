@@ -1,47 +1,60 @@
-{{- if .Values.ingress.enabled -}}
+{{- if .Values.ingress.enabled }}
+{{- $name := include "nodeloom.fullname" . }}
+{{- range $part := list "web" "gateway" }}
+{{- $gateway := eq $part "gateway" }}
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "nodeloom.fullname" . }}
+  name: {{ $name }}{{ if $gateway }}-gateway{{ end }}
   labels:
-    {{- include "nodeloom.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+    {{- include "nodeloom.labels" $ | nindent 4 }}
   annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
+    {{- toYaml (ternary $.Values.ingress.gatewayAnnotations $.Values.ingress.annotations $gateway) | nindent 4 }}
 spec:
-  {{- if .Values.ingress.className }}
-  ingressClassName: {{ .Values.ingress.className }}
+  {{- with $.Values.ingress.className }}
+  ingressClassName: {{ . }}
   {{- end }}
-  {{- if .Values.ingress.tls }}
+  {{- with $.Values.ingress.tlsSecret }}
   tls:
-    {{- range .Values.ingress.tls }}
     - hosts:
-        {{- range .hosts }}
-        - {{ . | quote }}
-        {{- end }}
-      secretName: {{ .secretName }}
-    {{- end }}
+        - {{ $.Values.ingress.host | quote }}
+      secretName: {{ . }}
   {{- end }}
   rules:
-    {{- range .Values.ingress.hosts }}
-    - host: {{ .host | quote }}
+    - host: {{ $.Values.ingress.host | quote }}
       http:
         paths:
-          {{- range .paths }}
-          - path: {{ .path }}
+          {{- if $gateway }}
+          - path: /gw
             pathType: Prefix
             backend:
               service:
-                {{- if eq .service "backend" }}
-                name: {{ include "nodeloom.fullname" $ }}-backend
+                name: {{ $name }}-backend
                 port:
                   number: 8080
-                {{- else }}
-                name: {{ include "nodeloom.fullname" $ }}-frontend
+          {{- else }}
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}-backend
+                port:
+                  number: 8080
+          - path: /actuator/health
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $name }}-backend
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}-frontend
                 port:
                   number: 3000
-                {{- end }}
           {{- end }}
-    {{- end }}
+{{- end }}
 {{- end }}

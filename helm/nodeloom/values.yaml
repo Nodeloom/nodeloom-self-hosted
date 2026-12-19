@@ -44,7 +44,7 @@ frontend:
 # PostgreSQL configuration
 postgresql:
   enabled: true
-  image: pgvector/pgvector:pg16
+  image: postgres:16-alpine
   auth:
     database: nodeloom
     username: nodeloom
@@ -65,7 +65,7 @@ postgresql:
 # Redis configuration
 redis:
   enabled: true
-  image: redis:7-alpine
+  image: redis:8-alpine
   auth:
     # REQUIRED: create with: openssl rand -base64 32
     password: ""

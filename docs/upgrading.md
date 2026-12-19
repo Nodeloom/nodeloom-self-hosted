@@ -64,10 +64,35 @@ Helm: the names under `secrets`, `config` and `ingress` have changed. Write a ne
 
 Web app and API now share one host name. Change DNS and your apps if the API had its own.
 
-### 4. Start the new version
+### 4. Move the database to its new image
+
+PostgreSQL now comes as `postgres:16-alpine`, which has far fewer known security holes than the image before. It sorts text differently, so the indexes have to be built again. Restoring the backup from step 1 does that. Do not skip this: searches could miss rows, and the same name could be saved twice. NodeLoom is down until step 5 is finished.
+
+Docker Compose:
 
 ```bash
-docker compose pull && docker compose up -d
+docker compose pull
+docker compose up -d --no-deps postgres
+docker compose ps postgres          # wait until it says healthy
+./scripts/restore.sh backups/<backup from step 1> --keep-stopped
+```
+
+Kubernetes, with the name that `kubectl get statefulsets -n nodeloom` shows for the database:
+
+```bash
+kubectl set image -n nodeloom statefulset/<name> postgres=postgres:16-alpine
+kubectl rollout status -n nodeloom statefulset/<name>
+./scripts/restore.sh backups/<backup from step 1> --keep-stopped
+```
+
+Lines that say `has no actual collation version` are expected. Changes made after the backup are lost, so make a new one first if people kept working.
+
+If you use your own PostgreSQL server, skip this step.
+
+### 5. Start the new version
+
+```bash
+docker compose up -d
 docker compose logs -f backend
 ```
 
@@ -83,18 +108,22 @@ The first start changes the database. Do not stop it. Then log in, check your st
 
 ### Going back
 
+The old database image goes back first, and the backup is restored into it. The order matters for the same reason as in step 4.
+
 Docker Compose:
 
 ```bash
-./scripts/restore.sh backups/<backup from step 1> --keep-stopped
-cp scripts/restore.sh scripts/common.sh /tmp/     # in case you need them again
+cp scripts/restore.sh scripts/common.sh /tmp/     # the old version does not have them
 git checkout "$(cat files-before-update.txt)"
 cp env-before-update .env
 cp compose-before-update.yml docker-compose.yml
+docker compose up -d --no-deps postgres
+docker compose ps postgres                        # wait until it says healthy
+bash /tmp/restore.sh backups/<backup from step 1> --keep-stopped
 docker compose up -d
 ```
 
-Kubernetes and Helm: restore with `--keep-stopped`, then apply the old files with the old version, or run `helm rollback nodeloom -n nodeloom`.
+Kubernetes and Helm: put the old image back with `kubectl set image -n nodeloom statefulset/<name> postgres=pgvector/pgvector:pg16`, wait for it as in step 4, and restore with `--keep-stopped`. Then apply the old files with the old version, or run `helm rollback nodeloom -n nodeloom`.
 
 ## Later updates
 

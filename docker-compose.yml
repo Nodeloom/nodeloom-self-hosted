@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: postgres:16-alpine
     container_name: nodeloom-postgres
     restart: unless-stopped
     environment:
@@ -22,7 +22,7 @@ services:
           memory: ${POSTGRES_MEMORY_LIMIT:-4G}
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: nodeloom-redis
     restart: unless-stopped
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]

@@ -71,6 +71,7 @@ PostgreSQL now comes as `postgres:16-alpine`, which has far fewer known security
 Docker Compose:
 
 ```bash
+./scripts/registry-login.sh         # unlocks the download
 docker compose pull
 docker compose up -d --no-deps postgres
 docker compose ps postgres          # wait until it says healthy
@@ -94,6 +95,12 @@ If you use your own PostgreSQL server, skip this step.
 ```bash
 docker compose up -d
 docker compose logs -f backend
+```
+
+For Kubernetes and Helm, unlock the download first:
+
+```bash
+./scripts/registry-login.sh --kubernetes
 ```
 
 ```bash
@@ -137,6 +144,8 @@ Kubernetes and Helm: put the old image back with `kubectl set image -n nodeloom 
 | Docker Compose, by hand | `git pull`, set `NODELOOM_VERSION`, then `docker compose pull && docker compose up -d` |
 | Kubernetes files | `git pull`, set the version in `backend.yaml` and `frontend.yaml`, then `kubectl apply -f k8s/` |
 | Helm | `git pull`, set both image tags, then the `helm upgrade` command above |
+
+If a download is refused, run `./scripts/registry-login.sh` again, with `--kubernetes` for a cluster.
 
 The updater keeps its last three copies of the database on the same server:
 

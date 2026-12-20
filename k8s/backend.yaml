@@ -22,6 +22,9 @@ spec:
           type: RuntimeDefault
       # Running answers get time to finish before the backend stops
       terminationGracePeriodSeconds: 180
+      # Made by ./scripts/registry-login.sh --kubernetes
+      imagePullSecrets:
+        - name: nodeloom-registry
       containers:
         - name: backend
           image: ghcr.io/nodeloom/nodeloom-backend-selfhosted:latest

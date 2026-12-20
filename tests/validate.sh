@@ -53,6 +53,45 @@ before=$(cat "$WORK/env/.env")
 [ "$before" = "$(cat "$WORK/env/.env")" ] && pass "create-env.sh leaves an existing .env alone" || fail "create-env.sh changed an existing .env"
 
 # -------------------------------------------------------------------------------------------------
+section "Unlocking the download"
+# Stand-ins for curl, docker and kubectl write down what they are given
+mkdir "$WORK/bin" "$WORK/seen"
+cat > "$WORK/bin/curl" <<'STUB'
+#!/bin/bash
+echo "$*" > "$SEEN/curl-args"; cat > "$SEEN/curl-body"
+case " $* " in *" -w "*) printf '%s\n%s' "$ANSWER" "$CODE" ;; *) [ "$CODE" = 200 ] || exit 22; printf %s "$ANSWER" ;; esac
+STUB
+printf '#!/bin/bash\necho "$*" >> "$SEEN/docker-args"; [ "$1" != login ] || cat > "$SEEN/docker-in"\n' > "$WORK/bin/docker"
+printf '#!/bin/bash\necho "$*" >> "$SEEN/kubectl-args"; [ "$1" != apply ] || cat > "$SEEN/kubectl-in"\n' > "$WORK/bin/kubectl"
+chmod +x "$WORK/bin/"*
+login() { # login <status> <answer> [option]
+    rm -f "$WORK/seen/"*
+    env -u NODELOOM_LICENSE_KEY -u NODELOOM_NAMESPACE PATH="$WORK/bin:$PATH" SEEN="$WORK/seen" CODE="$1" ANSWER="$2" "$WORK/env/scripts/registry-login.sh" ${3:+"$3"} </dev/null 2>&1
+}
+GOOD='{"token":"a-token","username":"nodeloom","registry":"ghcr.io"}'
+login 200 "$GOOD" >/dev/null && fail "Works without a license key" || pass "Refuses to run without a license key"
+sed 's/^NODELOOM_LICENSE_KEY=.*/NODELOOM_LICENSE_KEY=NL-TEST0-TEST0-TEST0-TEST0/' "$WORK/env/.env" > "$WORK/next" && cp "$WORK/next" "$WORK/env/.env"
+login 200 "$GOOD" >/dev/null && [ "$(cat "$WORK/seen/curl-body")" = '{"licenseKey":"NL-TEST0-TEST0-TEST0-TEST0"}' ] && [ "$(cat "$WORK/seen/docker-in")" = a-token ] \
+    && pass "The license key signs Docker in" || fail "Docker was not signed in"
+case "$(login 200 "$GOOD")" in *"from the file .env"*) true ;; *) false ;; esac && pass "It says which license key it uses" || fail "It does not say which license key it uses"
+empty "Neither the key nor the access is in the process list" "$(grep -E 'TEST0|a-token' "$WORK/seen/curl-args" "$WORK/seen/docker-args")"
+login 200 "$GOOD" --kubernetes >/dev/null
+[ "$(sed 's/.*dockerconfigjson":"\([^"]*\)".*/\1/' "$WORK/seen/kubectl-in" | base64 -d | sed 's/.*"auth":"\([^"]*\)".*/\1/' | base64 -d)" = nodeloom:a-token ] \
+    && pass "The license key makes the Kubernetes secret" || fail "The Kubernetes secret is wrong"
+for code in 401 403 429 503; do
+    if out=$(login "$code" '{"error":"no"}') || [ -e "$WORK/seen/docker-in" ]; then fail "Answer $code is taken for access"; else pass "Answer $code is explained: ${out##*ERROR: }"; fi
+done
+if command -v jq >/dev/null; then
+    sed -n '/^registry_login() {/,/^}/p' updater/update.sh > "$WORK/login.sh"
+    updater_login() { rm -f "$WORK/seen/"*; PATH="$WORK/bin:$PATH" SEEN="$WORK/seen" CODE="$1" ANSWER="$2" REGISTRY=ghcr.io/nodeloom ENV_FILE="$WORK/env/.env" bash -c "set -euo pipefail; . '$WORK/login.sh'; if registry_login; then exit 0; else exit 1; fi" 2>/dev/null; }
+    updater_login 200 "$GOOD" && [ "$(cat "$WORK/seen/docker-in")" = a-token ] && grep -q TEST0 "$WORK/seen/curl-body" && pass "The updater unlocks the download too" || fail "The updater does not sign in"
+    updater_login 403 '{}' && fail "The updater goes on without access" || pass "The updater stops without access"
+else skip "The updater unlocks the download too (needs jq)"; fi
+for f in k8s/backend.yaml k8s/frontend.yaml helm/nodeloom/values.yaml; do check "$f uses the secret nodeloom-registry" grep -q 'name: nodeloom-registry' "$f"; done
+for f in backend frontend; do check "The Helm $f takes the secret" grep -q 'global.imagePullSecrets' "helm/nodeloom/templates/$f-deployment.yaml"; done
+for f in README.md docs/installation.md docs/upgrading.md; do check "$f says how to unlock the download" grep -q 'scripts/registry-login.sh' "$f"; done
+
+# -------------------------------------------------------------------------------------------------
 section "Docker Compose"
 if [ -n "$HAVE_DOCKER" ]; then
     cp "$WORK/env/.env" "$WORK/filled.env"

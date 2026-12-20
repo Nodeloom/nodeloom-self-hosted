@@ -23,6 +23,7 @@ cd nodeloom-self-hosted
 Open `.env`, fill in `NODELOOM_LICENSE_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`, then:
 
 ```bash
+./scripts/registry-login.sh   # unlocks the download with your license key
 docker compose up -d
 ```
 

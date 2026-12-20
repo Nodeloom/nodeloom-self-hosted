@@ -4,7 +4,7 @@
 
 > **This update deletes data for good, and there is no way back without a backup.**
 
-NodeLoom is now a firewall for AI keys. It no longer runs workflows. On its first start, the new version deletes from the database:
+NodeLoom is now a firewall for AI agents and keys. It no longer runs workflows. On its first start, the new version deletes from the database:
 
 - workflows with their versions, schedules, environments and comments
 - chats, agent memory, chat widgets and their history

@@ -30,7 +30,7 @@ Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 
 | Setting | Purpose |
 |---|---|
-| `APP_BASE_URL`, `APP_FRONTEND_URL` | Your address, without a slash at the end. Used in emails and company login. Your identity provider sends people back to this address |
+| `APP_BASE_URL`, `APP_FRONTEND_URL` | Your address, without a slash at the end. Used in emails and company login. Your identity provider sends people back to this address. If you approve in Slack, it sends its button presses to `/gw/slack/` there, so that path has to be reachable from the internet, and NodeLoom has to reach `slack.com` |
 | `APP_CORS_ALLOWED_ORIGINS` | The same address |
 | `APP_COOKIE_SECURE` | `true` with HTTPS. With plain HTTP, logging in only works with `false` |
 | `APP_SECURITY_CLIENT_IP_HEADER` | Leave it empty. The included nginx and the NGINX ingress controller already find the caller's address, see [Client addresses](security.md#client-addresses). It is only for a backend that sits right behind a service such as Cloudflare, without nginx in between. Then it names the header that service always sets itself, such as `CF-Connecting-IP`, and `APP_SECURITY_TRUSTED_PROXIES` the addresses of that service |
@@ -44,7 +44,8 @@ Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 | `GATEWAY_MAX_REQUEST_MEGABYTES` | `32` | Larger requests are refused |
 | `GATEWAY_RESPONSE_TIMEOUT` | `10m` | How long a provider may take to begin answering |
 | `GATEWAY_IDLE_TIMEOUT` | `5m` | How long an answer may pause |
-| `GATEWAY_APPROVAL_VALIDITY` | `24h` | How long an approval for a tool call can be used |
+| `GATEWAY_APPROVAL_VALIDITY` | `24h` | How long a request waits for a decision, and how long an approval can be used |
+| `GATEWAY_APPROVAL_WAIT` | `45s` | How long a tool call is held for a person before the agent is told to try again. Most agents give up after 60 seconds |
 | `GATEWAY_PRIVATE_HOSTS` | empty | Hosts in your own network that tool servers and other AI providers may use: names, separated by commas. Other private addresses are refused |
 | `GATEWAY_EXTRA_OPENAI_FIELDS`, `GATEWAY_EXTRA_ANTHROPIC_FIELDS` | empty | Request fields that are newer than your NodeLoom version, separated by commas. Unknown fields are refused, because they could get around your limits. Only add fields you have checked |
 

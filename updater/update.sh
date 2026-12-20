@@ -33,6 +33,18 @@ write_status() {
     echo "{\"status\":\"${status}\",\"message\":\"${message}\",\"timestamp\":\"${timestamp}\"}" > "${STATUS_FILE}"
 }
 
+# The images are only for customers. The license key in .env unlocks them.
+registry_login() {
+    case "${REGISTRY}" in ghcr.io/nodeloom) ;; *) return 0 ;; esac   # Your own copy of the images
+    local key token
+    key="$(sed -n 's/^NODELOOM_LICENSE_KEY=//p' "${ENV_FILE}" | tail -1 | tr -d "\"' \r")"
+    token="$(jq -n --arg key "${key}" '{licenseKey: $key}' \
+        | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- https://backoffice.nodeloom.io/api/registry/auth \
+        | jq -r '.token // empty')" || return 1
+    [ -n "${token}" ] || return 1
+    printf %s "${token}" | docker login ghcr.io -u nodeloom --password-stdin >/dev/null
+}
+
 log() {
     echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"
 }
@@ -68,6 +80,14 @@ while true; do
 
         log "Update requested: ${TARGET_VERSION}"
         write_status "PULLING" "Pulling images for version ${TARGET_VERSION}"
+
+        if ! registry_login; then
+            log "ERROR: The license key did not unlock the images"
+            write_status "FAILED" "The license key did not unlock the download. Nothing was changed"
+            rm -f "${REQUEST_FILE}"
+            sleep 5
+            continue
+        fi
 
         # Pull new images
         PULL_FAILED=0

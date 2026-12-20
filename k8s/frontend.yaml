@@ -19,6 +19,9 @@ spec:
         runAsUser: 1000
         seccompProfile:
           type: RuntimeDefault
+      # Made by ./scripts/registry-login.sh --kubernetes
+      imagePullSecrets:
+        - name: nodeloom-registry
       containers:
         - name: frontend
           image: ghcr.io/nodeloom/nodeloom-frontend-selfhosted:latest

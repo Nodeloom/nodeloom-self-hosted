@@ -15,9 +15,12 @@ cd nodeloom-self-hosted
 In `.env`, fill in `NODELOOM_LICENSE_KEY`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`. If other computers will connect, also set the three addresses (`APP_BASE_URL`, `APP_FRONTEND_URL`, `APP_CORS_ALLOWED_ORIGINS`) and set up [HTTPS](security.md#https). Then:
 
 ```bash
+./scripts/registry-login.sh   # unlocks the download with your license key
 docker compose up -d
 docker compose ps
 ```
+
+The NodeLoom images are only for customers. The script asks the license server for access and signs Docker in to `ghcr.io`. Run it again if a download is ever refused.
 
 Wait until the backend is `healthy`, then open your address. The included nginx answers on ports 80 and 443. The database, Redis, the backend and the web app can't be reached from other computers directly.
 
@@ -31,9 +34,10 @@ Wait until the backend is `healthy`, then open your address. The included nginx 
 2. In `k8s/secrets.yaml`, replace every `CHANGE_ME`.
 3. In `k8s/configmap.yaml`, set the three addresses and `MACHINE_ID`.
 4. In `k8s/ingress.yaml`, replace `nodeloom.yourdomain.com` in both parts, and provide the certificate as the secret `nodeloom-tls`.
-5. Start it:
+5. Start it. The second line asks for your license key and unlocks the download:
    ```bash
    kubectl apply -f k8s/namespace.yaml
+   ./scripts/registry-login.sh --kubernetes
    kubectl apply -f k8s/
    kubectl rollout status deployment/backend -n nodeloom
    ```
@@ -70,9 +74,10 @@ config:
   APP_CORS_ALLOWED_ORIGINS: https://nodeloom.yourdomain.com
 ```
 
-Fill in the empty values, provide the certificate as the secret `nodeloom-tls`, then:
+Fill in the empty values, provide the certificate as the secret `nodeloom-tls`, then run this. The first line asks for your license key and unlocks the download:
 
 ```bash
+./scripts/registry-login.sh --kubernetes
 helm install nodeloom ./helm/nodeloom --namespace nodeloom --create-namespace -f my-values.yaml
 kubectl rollout status deployment/nodeloom-backend -n nodeloom
 ```

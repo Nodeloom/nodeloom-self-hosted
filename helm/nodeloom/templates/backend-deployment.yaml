@@ -28,6 +28,10 @@ spec:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       # Running answers get time to finish before the backend stops
       terminationGracePeriodSeconds: 180
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: backend
           image: {{ include "nodeloom.backendImage" . }}

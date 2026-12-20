@@ -26,6 +26,10 @@ With Helm, the deployment is called `nodeloom-backend`.
 
 `docker compose` itself says `Set MACHINE_ID in .env` or similar: fill in that setting. See [Upgrading](upgrading.md#2-find-your-machine-id) if you had no machine ID before.
 
+## The images can't be downloaded
+
+`denied` or `unauthorized` from Docker, or `ImagePullBackOff` in Kubernetes, means that the download is locked. Run `./scripts/registry-login.sh`, with `--kubernetes` for a cluster. It says what is wrong if the license key is not accepted.
+
 ## Logging in does not work
 
 - With plain HTTP, `APP_COOKIE_SECURE` must be `false`. With HTTPS it must be `true`.

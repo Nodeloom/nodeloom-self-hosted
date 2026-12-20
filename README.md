@@ -1,6 +1,6 @@
 # NodeLoom Self-Hosted
 
-NodeLoom is a firewall for your AI keys. Your real OpenAI and Claude keys stay in NodeLoom. Each app gets a pass instead, with its own spending limit, allowed models, tool rules and an off switch that works at once.
+NodeLoom is a firewall for your AI agents and keys. Your real OpenAI and Claude keys stay in NodeLoom. Each app gets a pass instead, with its own spending limit, allowed models, tool rules and an off switch that works at once. Before something important, such as a payment, it asks a person.
 
 This repository has everything needed to run NodeLoom on your own servers. You need a license key from NodeLoom.
 

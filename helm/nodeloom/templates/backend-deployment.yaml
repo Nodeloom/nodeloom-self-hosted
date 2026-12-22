@@ -63,6 +63,10 @@ spec:
                 name: {{ include "nodeloom.fullname" . }}-backend-secrets
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          # The only place it writes: Tomcat and Java temporary files
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
           lifecycle:
@@ -102,6 +106,9 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
 {{- if .Values.backend.autoscaling.enabled }}
 ---
 apiVersion: autoscaling/v2

@@ -11,6 +11,8 @@ cd "$(dirname "$0")/.."
 REPO="$PWD"
 
 HELM_IMAGE=alpine/helm:3.16.3
+# The same nginx the customers run
+NGINX_IMAGE="$(sed -n 's/^ *image: \(nginx:.*\)$/\1/p' docker-compose.yml)"
 KUBECONFORM_IMAGE=ghcr.io/yannh/kubeconform:v0.6.7
 SOURCE="${NODELOOM_SOURCE:-$REPO/../agenthero}"
 
@@ -92,6 +94,49 @@ for f in backend frontend; do check "The Helm $f takes the secret" grep -q 'glob
 for f in README.md docs/installation.md docs/upgrading.md; do check "$f says how to unlock the download" grep -q 'scripts/registry-login.sh' "$f"; done
 
 # -------------------------------------------------------------------------------------------------
+section "Updater"
+if command -v jq >/dev/null; then
+    # The functions of update.sh, without its loop
+    sed -n '/^readonly SIGNER_/p; /^write_status() {/,/^}/p; /^valid_version() {/,/^}/p; /^verify_image() {/,/^}/p; /^log() {/,/^}/p' updater/update.sh > "$WORK/updater.sh"
+    updater() { bash -c "set -euo pipefail; STATUS_FILE='$WORK/status.json'; REGISTRY=ghcr.io/nodeloom; . '$WORK/updater.sh'; $1" 2>&1; }
+    updater 'write_status FAILED "Version \"1.0\"
+next line \\ end"' >/dev/null
+    [ "$(jq -r .message "$WORK/status.json" 2>/dev/null)" = 'Version "1.0"
+next line \ end' ] && pass "The status file stays valid JSON whatever the message" || fail "The status file breaks on quotes or new lines" "$(cat "$WORK/status.json")"
+    for v in 3.6.4 10.0.12; do updater "valid_version '$v'" >/dev/null && pass "Version $v is taken" || fail "Version $v is refused"; done
+    for v in '3.6' '3.6.4-rc1' 'latest' ' 3.6.4' '3.6.4 ' '3.6.4
+x' '1.2.3
+evil'; do
+        updater "valid_version '$v'" >/dev/null && fail "Version $(printf %q "$v") is taken" || pass "Version $(printf %q "$v") is refused"
+    done
+    # Stand-ins for docker and cosign
+    mkdir "$WORK/ubin"
+    printf '#!/bin/bash\nprintf "%%s\\n" $DIGESTS\n' > "$WORK/ubin/docker"
+    printf '#!/bin/bash\necho "$*" >> "$SEEN/cosign-args"; exit "${COSIGN_EXIT:-0}"\n' > "$WORK/ubin/cosign"
+    chmod +x "$WORK/ubin/"*
+    IMG=ghcr.io/nodeloom/nodeloom-backend-selfhosted
+    verify() { rm -f "$WORK/seen/"*; PATH="$WORK/ubin:$PATH" SEEN="$WORK/seen" DIGESTS="$1" COSIGN_EXIT="$2" updater "verify_image $IMG 3.6.4" >/dev/null; }
+    verify "$IMG@sha256:abc" 0 && grep -q "certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.6.4 --certificate-oidc-issuer https://token.actions.githubusercontent.com $IMG@sha256:abc" "$WORK/seen/cosign-args" \
+        && pass "The updater checks the signature of the pulled image for that very version" || fail "The updater does not check the signature as expected" "$(cat "$WORK/seen/cosign-args" 2>&1)"
+    verify "$IMG@sha256:abc" 1 && fail "The updater takes an image with a wrong signature" || pass "The updater refuses an image with a wrong signature"
+    verify "" 0 && fail "The updater takes an image without a digest" || pass "The updater refuses an image without a digest"
+    verify "evil.example/$IMG@sha256:abc" 0 && fail "The updater takes the digest of another registry" || pass "The updater only checks digests from its own registry"
+else skip "Updater functions (need jq)"; fi
+grep -q 'verify_image "${BACKEND_IMAGE}"' updater/update.sh && grep -q 'verify_image "${FRONTEND_IMAGE}"' updater/update.sh \
+    && [ "$(grep -n 'verify_image "${BACKEND_IMAGE}"' updater/update.sh | cut -d: -f1)" -lt "$(grep -n 'docker compose -f' updater/update.sh | cut -d: -f1)" ] \
+    && pass "Both images are checked before anything restarts" || fail "The images are not checked before the restart"
+grep -q 'sha256sum -c' updater/Dockerfile && pass "cosign is checked against its checksum" || fail "cosign is not checked against its checksum"
+version="$(cat updater/VERSION)"
+check "docker-compose.yml starts updater $version" grep -q "image: ghcr.io/nodeloom/nodeloom-updater:$version\$" docker-compose.yml
+
+# -------------------------------------------------------------------------------------------------
+section "Supply chain"
+empty "Every action is pinned to a commit" "$(grep -rhE '^[[:space:]]*(- )?uses:' .github/workflows | grep -vE '@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$')"
+check "Dependabot keeps the actions current" grep -q 'package-ecosystem: github-actions' .github/dependabot.yml
+check "The updater image is signed" grep -q 'cosign sign --yes' .github/workflows/updater-image.yml
+empty "PostgreSQL, Redis, nginx and the updater have fixed versions" "$(grep -hE '^[[:space:]]*(- )?image:' docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml | grep -E 'image: (postgres|redis|nginx|ghcr.io/nodeloom/nodeloom-updater)' | grep -vE ':[0-9]+\.[0-9]+(\.[0-9]+)?(-alpine)?$')"
+
+# -------------------------------------------------------------------------------------------------
 section "Docker Compose"
 if [ -n "$HAVE_DOCKER" ]; then
     cp "$WORK/env/.env" "$WORK/filled.env"
@@ -108,7 +153,7 @@ if [ -n "$HAVE_DOCKER" ]; then
 else skip "docker-compose.yml is valid (needs Docker)"; fi
 unused=""
 for name in $(grep -oE '^(# )?[A-Z][A-Z0-9_]+=' .env.example | tr -d '# ='); do
-    [ "$name" = COMPOSE_PROFILES ] || grep -q "\${$name[:}]" docker-compose.yml || unused="$unused $name"
+    [ "$name" = COMPOSE_PROFILES ] || grep -q "\${${name}[:}]" docker-compose.yml || unused="$unused $name"
 done
 empty "Every setting in .env.example is used" "$unused"
 missing=""
@@ -130,15 +175,15 @@ if [ -n "$HAVE_DOCKER" ] && command -v openssl >/dev/null && command -v curl >/d
     cp nginx/conf.d/ssl.conf.example "$WORK/https/ssl.conf"
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test -keyout "$WORK/ssl/key.pem" -out "$WORK/ssl/cert.pem" 2>/dev/null
     files="-v $REPO/nginx/nginx.conf:/etc/nginx/nginx.conf:ro -v $REPO/nginx/locations.conf:/etc/nginx/locations.conf:ro -v $WORK/ssl:/etc/nginx/ssl:ro"
-    check "HTTP configuration is valid" docker run --rm $files -v "$REPO/nginx/conf.d:/etc/nginx/conf.d:ro" nginx:alpine nginx -t
-    check "HTTPS configuration is valid" docker run --rm $files -v "$WORK/https:/etc/nginx/conf.d:ro" nginx:alpine nginx -t
+    check "HTTP configuration is valid" docker run --rm $files -v "$REPO/nginx/conf.d:/etc/nginx/conf.d:ro" "$NGINX_IMAGE" nginx -t
+    check "HTTPS configuration is valid" docker run --rm $files -v "$WORK/https:/etc/nginx/conf.d:ro" "$NGINX_IMAGE" nginx -t
 
     docker network create "$ID" >/dev/null
     for s in "backend 8080" "frontend 3000"; do
         set -- $s
         docker run -d --name "$ID-$1" --network "$ID" --network-alias "$1" -v "$REPO/tests/upstream.py:/u.py:ro" python:3-alpine python /u.py "$1" "$2" >/dev/null
     done
-    docker run -d --name "$ID-nginx" --network "$ID" -p 127.0.0.1::80 $files -v "$REPO/nginx/conf.d:/etc/nginx/conf.d:ro" nginx:alpine >/dev/null
+    docker run -d --name "$ID-nginx" --network "$ID" -p 127.0.0.1::80 $files -v "$REPO/nginx/conf.d:/etc/nginx/conf.d:ro" "$NGINX_IMAGE" >/dev/null
     URL="http://$(docker port "$ID-nginx" 80 | head -1)"
     for _ in $(seq 30); do curl -sf "$URL/api/x" >/dev/null && curl -sf "$URL/" >/dev/null && break; sleep 1; done
     goes_to() { curl -s "$URL$1" | grep -q "\"server\": \"$2\"" && pass "$1 goes to the $2" || fail "$1 does not go to the $2"; }
@@ -164,17 +209,28 @@ else skip "nginx tests (need Docker, openssl and curl)"; fi
 # -------------------------------------------------------------------------------------------------
 section "Kubernetes and Helm"
 RENDERED=""
-if [ -n "$HAVE_DOCKER" ]; then
+# Helm and kubeconform installed here are used first. Otherwise they run in throwaway containers.
+HAVE_K8S_TOOLS=""
+if command -v helm >/dev/null && command -v kubeconform >/dev/null; then
+    HAVE_K8S_TOOLS=1
+    ln -s "$REPO" "$WORK/r"
+    helm() { local args=() a; for a in "$@"; do args+=("${a/#\/r\//$WORK/r/}"); done; command helm "${args[@]}"; }
+    kubeconform_() { kubeconform "$@"; }
+elif [ -n "$HAVE_DOCKER" ]; then
+    HAVE_K8S_TOOLS=1
     helm() { docker run --rm -v "$REPO:/r:ro" "$HELM_IMAGE" "$@"; }
+    kubeconform_() { docker run --rm -i "$KUBECONFORM_IMAGE" "$@"; }
+fi
+if [ -n "$HAVE_K8S_TOOLS" ]; then
     check "Helm chart passes lint" helm lint /r/helm/nodeloom -f /r/tests/helm-values.yaml
     if helm template nodeloom /r/helm/nodeloom -f /r/tests/helm-values.yaml > "$WORK/helm.yaml" 2> "$WORK/err"; then RENDERED="$WORK/helm.yaml"; pass "Helm chart can be rendered"
     else fail "Helm chart can't be rendered" "$(cat "$WORK/err")"; fi
     if helm template nodeloom /r/helm/nodeloom >/dev/null 2>&1; then fail "Helm installs without secrets"; else pass "Helm refuses to install without secrets"; fi
     for f in k8s/*.yaml $RENDERED; do
-if out=$(docker run --rm -i "$KUBECONFORM_IMAGE" -strict < "$f" 2>&1); then pass "${f##*/} follows the Kubernetes schema"
+        if out=$(kubeconform_ -strict < "$f" 2>&1); then pass "${f##*/} follows the Kubernetes schema"
         else fail "${f##*/} does not follow the Kubernetes schema" "$out"; fi
     done
-else skip "Kubernetes and Helm files are valid (need Docker)"; fi
+else skip "Kubernetes and Helm files are valid (need helm and kubeconform, or Docker)"; fi
 for f in k8s/ingress.yaml $RENDERED; do
     for note in 'proxy-buffering: "off"' 'proxy-request-buffering: "off"' 'proxy-http-version: "1.1"' 'proxy-body-size: "?40m' 'proxy-read-timeout: "900"' 'proxy-send-timeout: "900"' 'path: /gw'; do
         grep -qE "$note" "$f" && pass "${f##*/} has $note" || fail "${f##*/} lacks $note"
@@ -183,6 +239,32 @@ done
 for f in k8s/backend.yaml helm/nodeloom/templates/backend-deployment.yaml; do
     grep -q 'terminationGracePeriodSeconds: 180' "$f" && pass "$f lets running answers finish" || fail "$f cuts off running answers"
 done
+for f in k8s/postgres.yaml k8s/redis.yaml helm/nodeloom/templates/postgres.yaml helm/nodeloom/templates/redis.yaml k8s/frontend.yaml k8s/backend.yaml; do
+    grep -q 'automountServiceAccountToken: false' "$f" && pass "$f has no access to the Kubernetes API" || fail "$f can use the Kubernetes API"
+done
+for f in k8s/postgres.yaml k8s/redis.yaml k8s/frontend.yaml k8s/backend.yaml; do
+    grep -q 'allowPrivilegeEscalation: false' "$f" && grep -q 'drop: \["ALL"\]' "$f" && grep -q 'runAsNonRoot: true' "$f" && grep -q 'type: RuntimeDefault' "$f" \
+        && pass "$f runs without privileges" || fail "$f runs with privileges"
+done
+grep -q 'runAsUser: 70$' k8s/postgres.yaml && grep -q 'fsGroup: 70$' k8s/postgres.yaml && pass "PostgreSQL runs as its own user" || fail "PostgreSQL does not run as its own user"
+grep -q 'runAsUser: 999$' k8s/redis.yaml && pass "Redis runs as its own user" || fail "Redis does not run as its own user"
+empty "k8s/secrets.yaml has no usable placeholder" "$(grep -n 'CHANGE_ME' k8s/secrets.yaml)"
+grep -q '\[ -n "$REDIS_PASSWORD" \]' k8s/redis.yaml && pass "Redis refuses to start without a password" || fail "Redis starts without a password"
+check "Kubernetes has network policies" grep -q 'kind: NetworkPolicy' k8s/networkpolicy.yaml
+if [ -n "$RENDERED" ]; then
+    [ "$(grep -c '^kind: NetworkPolicy' "$RENDERED")" = 5 ] && pass "Helm adds the network policies" || fail "Helm lacks network policies"
+    grep -q 'fsGroup: 70$' "$RENDERED" && grep -q 'runAsUser: 999$' "$RENDERED" && pass "Helm runs PostgreSQL and Redis as their own users" || fail "Helm runs PostgreSQL or Redis as root"
+    if helm template nodeloom /r/helm/nodeloom -f /r/tests/helm-values.yaml --set networkPolicy.enabled=false 2>/dev/null | grep -q '^kind: NetworkPolicy'; then fail "Helm network policies can't be turned off"
+    else pass "Helm network policies can be turned off"; fi
+    if helm template nodeloom /r/helm/nodeloom -f /r/tests/helm-values.yaml \
+        --set-json 'networkPolicy.ingressController.podSelector={"matchLabels":{"app.kubernetes.io/name":"ingress-nginx"}}' \
+        --set-json 'networkPolicy.extraBackendEgress=[{"to":[{"ipBlock":{"cidr":"10.1.2.3/32"}}],"ports":[{"port":8000,"protocol":"TCP"}]}]' \
+        > "$WORK/helm-np.yaml" 2> "$WORK/err" && out=$(kubeconform_ -strict < "$WORK/helm-np.yaml" 2>&1) \
+        && grep -q 'cidr: 10.1.2.3/32' "$WORK/helm-np.yaml" && grep -q 'app.kubernetes.io/name: ingress-nginx' "$WORK/helm-np.yaml"; then
+        pass "Helm takes your own network policy rules"
+    else fail "Helm does not take your own network policy rules" "$(cat "$WORK/err") ${out:-}"; fi
+fi
+grep -q 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;' nginx/conf.d/ssl.conf.example && pass "HTTPS tells browsers to stay on HTTPS" || fail "HTTPS lacks HSTS"
 for f in k8s/redis.yaml helm/nodeloom/templates/redis.yaml; do
     grep -q 'REDISCLI_AUTH\|-a "\?\$' "$f" && pass "$f checks Redis with its password" || fail "$f checks Redis without its password"
 done
@@ -221,7 +303,7 @@ section "Retired features are gone"
 FILES="README.md docs .env.example docker-compose.yml nginx k8s helm scripts updater"
 RETIRED='SANDBOX_|_CLIENT_ID|_CLIENT_SECRET|OPENAI_API_KEY|ANTHROPIC_API_KEY|GOOGLE_AI_API_KEY|AZURE_OPENAI|SHOPIFY|NEXT_PUBLIC_|PUBLIC_API_URL|STRIPE_|EBPF|/ws\b|/widget|upstream-hash-by|websocket|docker-compose (up|down|pull|logs|exec)'
 empty "No retired settings or paths" "$(grep -rniE "$RETIRED" $FILES)"
-empty "Workflows are only mentioned in the upgrade guide" "$(grep -rniE 'workflow|widget|marketplace|playbook' $FILES | grep -v '^docs/upgrading.md')"
+empty "Workflows are only mentioned in the upgrade guide" "$(grep -rniE 'workflow|widget|marketplace|playbook' $FILES | grep -v '^docs/upgrading.md' | grep -vE '\.github/workflows/|SIGNER_WORKFLOW')"
 
 # -------------------------------------------------------------------------------------------------
 section "Documentation"

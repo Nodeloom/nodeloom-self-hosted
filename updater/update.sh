@@ -14,6 +14,7 @@ set -euo pipefail
 #   - Compose file mounted at /compose/docker-compose.yml
 #   - .env file mounted at /compose/.env
 #   - COMPOSE_PROJECT_NAME, so that it updates the running containers instead of creating new ones
+#   - Access to the Sigstore servers (rekor.sigstore.dev, tuf-repo-cdn.sigstore.dev), to check signatures
 
 UPDATES_DIR="/updates"
 REQUEST_FILE="${UPDATES_DIR}/update-request.json"
@@ -25,12 +26,45 @@ REGISTRY="${REGISTRY:-ghcr.io/nodeloom}"
 BACKEND_IMAGE="${REGISTRY}/nodeloom-backend-selfhosted"
 FRONTEND_IMAGE="${REGISTRY}/nodeloom-frontend-selfhosted"
 
+# Only images signed by the NodeLoom release build, for the very version asked for, are started.
+# The signature is made in GitHub Actions without a stored key (Sigstore). Do not loosen these two.
+readonly SIGNER_WORKFLOW="https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml"
+readonly SIGNER_ISSUER="https://token.actions.githubusercontent.com"
+
 write_status() {
     local status="$1"
     local message="$2"
     local timestamp
     timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    echo "{\"status\":\"${status}\",\"message\":\"${message}\",\"timestamp\":\"${timestamp}\"}" > "${STATUS_FILE}"
+    jq -n --arg status "${status}" --arg message "${message}" --arg timestamp "${timestamp}" \
+        '{status: $status, message: $message, timestamp: $timestamp}' > "${STATUS_FILE}"
+}
+
+# Only X.Y.Z. The whole value must match, so a second line can't slip through.
+valid_version() {
+    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+# verify_image <image> <version>: checks the signature of the image that was just pulled, by its
+# digest, so the image that is checked is the one that will be started.
+verify_image() {
+    local image="$1" version="$2" digest checked=0
+    while IFS= read -r digest; do
+        case "${digest}" in "${image}@sha256:"*) ;; *) continue ;; esac
+        checked=1
+        log "Checking the signature of ${digest}"
+        if ! cosign verify \
+            --certificate-identity "${SIGNER_WORKFLOW}@refs/tags/v${version}" \
+            --certificate-oidc-issuer "${SIGNER_ISSUER}" \
+            "${digest}" >/dev/null; then
+            log "ERROR: ${digest} is not signed by the NodeLoom release of version ${version}"
+            return 1
+        fi
+    done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${image}:${version}" 2>/dev/null || true)
+    if [ "${checked}" -eq 0 ]; then
+        log "ERROR: ${image}:${version} has no digest from ${REGISTRY}"
+        return 1
+    fi
 }
 
 # The images are only for customers. The license key in .env unlocks them.
@@ -69,10 +103,9 @@ while true; do
             continue
         fi
 
-        # Validate version format (semver only)
-        if ! echo "${TARGET_VERSION}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            log "ERROR: Invalid version format: ${TARGET_VERSION}"
-            write_status "FAILED" "Invalid version format: ${TARGET_VERSION}"
+        if ! valid_version "${TARGET_VERSION}"; then
+            log "ERROR: Invalid version format: $(printf %q "${TARGET_VERSION}")"
+            write_status "FAILED" "Invalid version format"
             rm -f "${REQUEST_FILE}"
             sleep 5
             continue
@@ -113,6 +146,18 @@ while true; do
         fi
 
         log "Images pulled successfully"
+        write_status "PULLING" "Checking that the images for version ${TARGET_VERSION} were made by NodeLoom"
+
+        if ! verify_image "${BACKEND_IMAGE}" "${TARGET_VERSION}" || ! verify_image "${FRONTEND_IMAGE}" "${TARGET_VERSION}"; then
+            # Remove them, so a later start can't pick them up by accident
+            docker image rm "${BACKEND_IMAGE}:${TARGET_VERSION}" "${FRONTEND_IMAGE}:${TARGET_VERSION}" >/dev/null 2>&1 || true
+            write_status "FAILED" "The images for version ${TARGET_VERSION} could not be confirmed as made by NodeLoom. Nothing was changed"
+            rm -f "${REQUEST_FILE}"
+            sleep 5
+            continue
+        fi
+        log "Signatures checked"
+
         write_status "RESTARTING" "Restarting services with version ${TARGET_VERSION}"
 
         # Keep a copy of the database: an update can change it in a way that can't be undone

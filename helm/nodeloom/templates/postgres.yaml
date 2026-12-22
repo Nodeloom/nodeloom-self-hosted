@@ -35,6 +35,10 @@ spec:
         {{- include "nodeloom.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: postgres
     spec:
+      # Never needs the Kubernetes API
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.postgresql.podSecurityContext | nindent 8 }}
       containers:
         - name: postgres
           image: {{ .Values.postgresql.image }}
@@ -52,9 +56,15 @@ spec:
                   key: POSTGRES_PASSWORD
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            {{- toYaml .Values.postgresql.securityContext | nindent 12 }}
           volumeMounts:
             - name: postgres-storage
               mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
           resources:
             {{- toYaml .Values.postgresql.resources | nindent 12 }}
           livenessProbe:
@@ -68,6 +78,10 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 5
       volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
         - name: postgres-storage
           persistentVolumeClaim:
             claimName: {{ include "nodeloom.fullname" . }}-postgres-pvc

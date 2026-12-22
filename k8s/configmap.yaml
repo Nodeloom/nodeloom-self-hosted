@@ -13,6 +13,7 @@ data:
 
   # Any fixed value, the same for all copies of the backend. It tells the license server that this
   # is one installation, so never change it. Create with: openssl rand -hex 16
+  # The backend refuses to start until this is set; the example value is not accepted.
   MACHINE_ID: "CHANGE_ME"
 
   # License

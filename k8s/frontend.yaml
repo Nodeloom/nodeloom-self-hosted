@@ -30,6 +30,21 @@ spec:
           env:
             - name: HOSTNAME
               value: "0.0.0.0"
+          securityContext:
+            allowPrivilegeEscalation: false
+            # Writable folders are mounted separately
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          # The only places it writes
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
           resources:
             requests:
               cpu: "100m"
@@ -49,6 +64,11 @@ spec:
               port: 3000
             initialDelaySeconds: 10
             periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: next-cache
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

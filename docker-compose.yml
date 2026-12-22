@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     container_name: nodeloom-postgres
     restart: unless-stopped
     environment:
@@ -22,7 +22,7 @@ services:
           memory: ${POSTGRES_MEMORY_LIMIT:-4G}
 
   redis:
-    image: redis:8-alpine
+    image: redis:8.12-alpine
     container_name: nodeloom-redis
     restart: unless-stopped
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
@@ -177,7 +177,7 @@ services:
   # Installs updates started from the web app. It needs the Docker socket, which gives it full
   # control of this server. Remove this service if you would rather update by hand.
   updater:
-    image: ghcr.io/nodeloom/nodeloom-updater:latest
+    image: ghcr.io/nodeloom/nodeloom-updater:1.0.0
     container_name: nodeloom-updater
     restart: unless-stopped
     environment:
@@ -196,7 +196,7 @@ services:
           memory: 128M
 
   nginx:
-    image: nginx:alpine
+    image: nginx:1.30-alpine
     container_name: nodeloom-nginx
     restart: unless-stopped
     profiles:

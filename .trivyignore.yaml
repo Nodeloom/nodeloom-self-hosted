@@ -1,0 +1,8 @@
+# Findings Trivy may skip, each with its reason.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - "updater/Dockerfile"
+    statement: >-
+      The updater runs as root on purpose. It drives the Docker socket to replace the NodeLoom containers,
+      and access to that socket is root on the host anyway. It has no ports and only the update API calls it.

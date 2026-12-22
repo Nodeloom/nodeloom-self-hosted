@@ -1,0 +1,37 @@
+# Keeps the pinned actions and images current. Each update arrives as a pull request to review.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base image of the updater
+  - package-ecosystem: docker
+    directory: /updater
+    target-branch: dev
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  # PostgreSQL, Redis and nginx in docker-compose.yml
+  - package-ecosystem: docker-compose
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # A new major version of PostgreSQL needs a dump and restore, not just a new image
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      # Released from this repository together with updater/VERSION
+      - dependency-name: ghcr.io/nodeloom/nodeloom-updater

@@ -39,8 +39,14 @@ spec:
                 name: nodeloom-secrets
           securityContext:
             allowPrivilegeEscalation: false
+            # Writable folders are mounted separately
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          # The only place it writes: Tomcat and Java temporary files
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: "500m"
@@ -73,6 +79,9 @@ spec:
               port: 8080
             periodSeconds: 10
             timeoutSeconds: 5
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

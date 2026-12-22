@@ -7,6 +7,7 @@
 - [ ] `.env`, `k8s/secrets.yaml` and `my-values.yaml` are private and not in version control
 - [ ] Apps no longer have the provider keys, and the old keys are deleted at the provider
 - [ ] Every pass has a spending limit
+- [ ] Only the people who should run the server are admins of the first team (they manage the license and updates)
 - [ ] Backups run and a restore was tried
 - [ ] If you use address lists on passes, [client addresses](#client-addresses) are right
 
@@ -91,8 +92,8 @@ The updater needs to reach `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` 
 To check an image yourself, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```bash
-cosign verify ghcr.io/nodeloom/nodeloom-backend-selfhosted:3.6.4 \
-  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.6.4 \
+cosign verify ghcr.io/nodeloom/nodeloom-backend-selfhosted:3.6.5 \
+  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.6.5 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -118,6 +119,10 @@ networkPolicy:
 ```
 
 To turn the policies off in Helm, set `networkPolicy.enabled: false`. Without Helm, do not apply `k8s/networkpolicy.yaml`.
+
+## Read-only containers in Kubernetes
+
+In `k8s/` and the Helm chart, every container runs with a read-only file system, without extra rights. Only the folders a program writes to are mounted, empty at each start: `/tmp` for the backend and the web app, the web app's page cache, the PostgreSQL socket folder, and the Redis data folder. The database itself stays on its volume. Someone who breaks into a container can't change its programs.
 
 ## Secrets in Kubernetes
 

@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, to see whether this push changed the updater itself.
+          fetch-depth: 0
       - name: Check the script
         run: bash -n updater/update.sh && shellcheck --severity=error updater/update.sh
       - name: Read the version
@@ -47,15 +49,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Refuse to replace a released version
+        id: release
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
           if docker buildx imagetools inspect "ghcr.io/nodeloom/nodeloom-updater:${VERSION}" >/dev/null 2>&1; then
+            # A push that only changed this workflow has nothing to release. A changed updater does.
+            if [[ "${EVENT}" == push && "${BEFORE}" =~ ^[0-9a-f]{40}$ && ! "${BEFORE}" =~ ^0+$ ]] \
+                && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null && git diff --quiet "${BEFORE}" HEAD -- updater/; then
+              echo "::notice::The updater did not change, so nodeloom-updater:${VERSION} stays as released."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "nodeloom-updater:${VERSION} is already released. Raise the version in updater/VERSION and docker-compose.yml."
             exit 1
           fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: build
+        if: steps.release.outputs.release == 'true'
         with:
           context: ./updater
           push: true
@@ -65,7 +79,9 @@ jobs:
             ghcr.io/nodeloom/nodeloom-updater:latest
             ghcr.io/nodeloom/nodeloom-updater:${{ github.sha }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.release.outputs.release == 'true'
       - name: Sign the image
+        if: steps.release.outputs.release == 'true'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "ghcr.io/nodeloom/nodeloom-updater@${DIGEST}"

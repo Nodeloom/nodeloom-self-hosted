@@ -36,6 +36,12 @@ spec:
               value: "0.0.0.0"
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          # The only places it writes
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           livenessProbe:
@@ -54,3 +60,9 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: next-cache
+          emptyDir: {}
+

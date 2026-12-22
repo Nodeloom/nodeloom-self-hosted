@@ -27,9 +27,21 @@ spec:
       labels:
         app: postgres
     spec:
+      # Never needs the Kubernetes API
+      automountServiceAccountToken: false
+      # The postgres user of the Alpine image. fsGroup gives it the volume, and the image's start
+      # script sets the data folder itself to 0700, as PostgreSQL requires.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:16-alpine
+          image: postgres:16.16-alpine
           ports:
             - containerPort: 5432
           env:
@@ -50,9 +62,19 @@ spec:
                   key: DATABASE_PASSWORD
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            allowPrivilegeEscalation: false
+            # Writable folders are mounted separately
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: postgres-storage
               mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: "500m"
@@ -77,6 +99,10 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 5
       volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
         - name: postgres-storage
           persistentVolumeClaim:
             claimName: postgres-pvc

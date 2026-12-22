@@ -13,15 +13,24 @@ spec:
       labels:
         app: redis
     spec:
+      # Never needs the Kubernetes API
+      automountServiceAccountToken: false
+      # The redis user of the Alpine image, which owns /data
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
-          image: redis:8-alpine
+          image: redis:8.12-alpine
+          # An empty password would mean no password at all, so it refuses to start without one
           command:
-            - redis-server
-            - --appendonly
-            - "yes"
-            - --requirepass
-            - $(REDIS_PASSWORD)
+            - sh
+            - -c
+            - '[ -n "$REDIS_PASSWORD" ] || { echo "Set SPRING_DATA_REDIS_PASSWORD in secrets.yaml" >&2; exit 1; }; exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'
           ports:
             - containerPort: 6379
           env:
@@ -30,6 +39,16 @@ spec:
                 secretKeyRef:
                   name: nodeloom-secrets
                   key: SPRING_DATA_REDIS_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            # Writable folders are mounted separately
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # The only place it writes
+          volumeMounts:
+            - name: data
+              mountPath: /data
           resources:
             requests:
               cpu: "100m"
@@ -53,6 +72,9 @@ spec:
                 - redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG
             initialDelaySeconds: 5
             periodSeconds: 5
+      volumes:
+        - name: data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

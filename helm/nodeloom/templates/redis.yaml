@@ -18,6 +18,10 @@ spec:
         {{- include "nodeloom.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: redis
     spec:
+      # Never needs the Kubernetes API
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.redis.podSecurityContext | nindent 8 }}
       containers:
         - name: redis
           image: {{ .Values.redis.image }}
@@ -35,6 +39,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "nodeloom.fullname" . }}-secrets
                   key: REDIS_PASSWORD
+          securityContext:
+            {{- toYaml .Values.redis.securityContext | nindent 12 }}
+          # The only place it writes
+          volumeMounts:
+            - name: data
+              mountPath: /data
           resources:
             {{- toYaml .Values.redis.resources | nindent 12 }}
           livenessProbe:
@@ -53,4 +63,7 @@ spec:
                 - redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping | grep -q PONG
             initialDelaySeconds: 5
             periodSeconds: 5
+      volumes:
+        - name: data
+          emptyDir: {}
 {{- end }}

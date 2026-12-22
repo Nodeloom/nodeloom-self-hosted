@@ -46,7 +46,7 @@ frontend:
 # PostgreSQL configuration
 postgresql:
   enabled: true
-  image: postgres:16-alpine
+  image: postgres:16.16-alpine
   auth:
     database: nodeloom
     username: nodeloom
@@ -63,11 +63,27 @@ postgresql:
     limits:
       cpu: "2"
       memory: "4Gi"
+  # The postgres user of the Alpine image. fsGroup gives it the volume, and the image's start script
+  # sets the data folder itself to 0700, as PostgreSQL requires.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    # Writable folders are mounted separately
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
 
 # Redis configuration
 redis:
   enabled: true
-  image: redis:8-alpine
+  image: redis:8.12-alpine
   auth:
     # REQUIRED: create with: openssl rand -base64 32
     password: ""
@@ -78,6 +94,20 @@ redis:
     limits:
       cpu: "500m"
       memory: "1Gi"
+  # The redis user of the Alpine image, which owns /data
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    # Writable folders are mounted separately
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
 
 # Where people and apps reach NodeLoom
 ingress:
@@ -102,6 +132,36 @@ ingress:
     # Longer than GATEWAY_RESPONSE_TIMEOUT and GATEWAY_IDLE_TIMEOUT
     nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+
+# Network policies: nothing may connect to or from NodeLoom's pods unless allowed here. Needs a
+# network plugin that enforces them, such as Calico or Cilium. See docs/security.md.
+networkPolicy:
+  enabled: true
+  # Where the ingress controller runs. Only its pods may reach the web app and the backend.
+  ingressController:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ingress-nginx
+    # Leave empty for every pod in that namespace
+    podSelector: {}
+  # The backend may connect to the internet on these ports: AI providers, the license server and
+  # other services on 443, email on 587. Add 465 or 25 if your mail server uses them.
+  backendEgress:
+    ports: [443, 587]
+    # Never through these rules: private networks and the cloud metadata address
+    exceptCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    exceptCIDRsIPv6:
+      - fc00::/7
+      - fe80::/10
+  # More egress rules for the backend, for example a model or tool server inside your network:
+  # - to: [{ipBlock: {cidr: 10.1.2.3/32}}]
+  #   ports: [{port: 8000, protocol: TCP}]
+  extraBackendEgress: []
 
 # Secrets of the backend, by the names used in docs/configuration.md
 secrets:
@@ -201,6 +261,8 @@ podSecurityContext:
 
 securityContext:
   allowPrivilegeEscalation: false
+  # Writable folders are mounted separately
+  readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
 

@@ -24,6 +24,8 @@ With the included nginx:
 
 After renewing the certificate, run `docker compose exec nginx nginx -s reload`.
 
+The HTTPS settings tell browsers to use only HTTPS for this address and its subdomains for one year (HSTS). Once a browser has seen that, it will not open the address over plain HTTP any more, so only turn HTTPS on for an address that will keep it.
+
 In Kubernetes the ingress uses the certificate in the secret `nodeloom-tls`.
 
 ## Client addresses
@@ -52,7 +54,7 @@ If that load balancer also ends HTTPS, set `proxy_set_header X-Forwarded-Proto h
 
 **Your own proxy.** It must replace the headers listed under [Your own reverse proxy](configuration.md#your-own-reverse-proxy).
 
-Never let callers reach port 8080 of the backend directly. They could then make up any address. With Docker Compose the port is only open to the server itself. In Kubernetes, limit it with a network policy.
+Never let callers reach port 8080 of the backend directly. They could then make up any address. With Docker Compose the port is only open to the server itself. In Kubernetes, the included [network policies](#network-policies-in-kubernetes) only let the ingress controller in.
 
 Leave `FORWARD_HEADERS_STRATEGY=NATIVE` and `APP_SECURITY_TRUSTED_PROXIES=127.0.0.1/32` as they are. Docker Compose sets them itself.
 
@@ -78,9 +80,48 @@ Changing `JWT_SECRET` logs everyone out. To change the database password, first 
 
 The `updater` service installs updates that an administrator starts in the web app. It uses the Docker socket, so it has full control of the server. Remove the service from `docker-compose.yml` if you would rather update by hand. NodeLoom works without it. The backend has no access to the Docker socket.
 
+The updater only starts [signed images](#signed-images). `docker-compose.yml` names a fixed version of the updater, which changes when you get new files with `git pull`.
+
+## Signed images
+
+Every NodeLoom image is signed when it is built, without a stored key (Sigstore). Before the updater starts a new version, it checks that the backend and the web app were signed by the NodeLoom release of exactly that version. If the check fails, nothing is changed and the images are removed again. The updater image itself is signed the same way.
+
+The updater needs to reach `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for the check. Without them, update by hand as in [Upgrading](upgrading.md).
+
+To check an image yourself, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+```bash
+cosign verify ghcr.io/nodeloom/nodeloom-backend-selfhosted:3.6.4 \
+  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.6.4 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+## Network policies in Kubernetes
+
+`k8s/networkpolicy.yaml` and the Helm chart block every connection that NodeLoom does not need:
+
+- The web app (port 3000) and the backend (port 8080) only accept calls from the ingress controller.
+- PostgreSQL and Redis only accept calls from the backend.
+- The backend may connect to the internet on ports 443 and 587 (AI providers, license server, email), never to private networks or the cloud metadata address.
+
+They only work with a network plugin that enforces them, such as Calico or Cilium. Check with your provider.
+
+The ingress controller is expected in the namespace `ingress-nginx`. If yours is elsewhere, change `kubernetes.io/metadata.name` in `k8s/networkpolicy.yaml`, or set `networkPolicy.ingressController.namespaceSelector` in Helm. An ingress controller on the host network is not in any namespace: allow the addresses of your nodes instead.
+
+A model or tool server inside your network, or a mail server on another port, needs its own rule. In Helm:
+
+```yaml
+networkPolicy:
+  extraBackendEgress:
+    - to: [{ipBlock: {cidr: 10.1.2.3/32}}]
+      ports: [{port: 8000, protocol: TCP}]
+```
+
+To turn the policies off in Helm, set `networkPolicy.enabled: false`. Without Helm, do not apply `k8s/networkpolicy.yaml`.
+
 ## Secrets in Kubernetes
 
-`k8s/secrets.yaml` is only a template. If you have a secrets manager, create a secret named `nodeloom-secrets` with the same names from there and do not apply that file.
+`k8s/secrets.yaml` is only a template with empty values. The backend refuses to start while its secrets are empty or weak, and Redis refuses to start without a password. The file shows a command that fills in every generated value. If you have a secrets manager, create a secret named `nodeloom-secrets` with the same names from there and do not apply that file.
 
 ## Report a problem
 

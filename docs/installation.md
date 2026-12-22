@@ -31,7 +31,7 @@ Wait until the backend is `healthy`, then open your address. The included nginx 
    git clone https://github.com/Nodeloom/nodeloom-self-hosted.git
    cd nodeloom-self-hosted
    ```
-2. In `k8s/secrets.yaml`, replace every `CHANGE_ME`.
+2. In `k8s/secrets.yaml`, fill in every empty value. The file shows a command that creates the generated ones.
 3. In `k8s/configmap.yaml`, set the three addresses and `MACHINE_ID`.
 4. In `k8s/ingress.yaml`, replace `nodeloom.yourdomain.com` in both parts, and provide the certificate as the secret `nodeloom-tls`.
 5. Start it. The second line asks for your license key and unlocks the download:
@@ -43,6 +43,8 @@ Wait until the backend is `healthy`, then open your address. The included nginx 
    ```
 
 The ingress notes are for the NGINX ingress controller. For another one, see [Your own reverse proxy](configuration.md#your-own-reverse-proxy).
+
+`k8s/networkpolicy.yaml` only lets the ingress controller in, and expects it in the namespace `ingress-nginx`. See [Network policies](security.md#network-policies-in-kubernetes) if yours runs elsewhere.
 
 ## Helm
 
@@ -83,6 +85,8 @@ kubectl rollout status deployment/nodeloom-backend -n nodeloom
 ```
 
 Keep `my-values.yaml` private. It contains your secrets.
+
+The chart adds [network policies](security.md#network-policies-in-kubernetes) that expect the ingress controller in the namespace `ingress-nginx`.
 
 ## First steps
 

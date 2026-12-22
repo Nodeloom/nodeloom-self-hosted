@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by backup.sh and restore.sh. Finds the database, whichever way NodeLoom was installed.
 
 NAMESPACE="${NODELOOM_NAMESPACE:-nodeloom}"

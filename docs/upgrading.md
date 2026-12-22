@@ -66,7 +66,7 @@ Web app and API now share one host name. Change DNS and your apps if the API had
 
 ### 4. Move the database to its new image
 
-PostgreSQL now comes as `postgres:16-alpine`, which has far fewer known security holes than the image before. It sorts text differently, so the indexes have to be built again. Restoring the backup from step 1 does that. Do not skip this: searches could miss rows, and the same name could be saved twice. NodeLoom is down until step 5 is finished.
+PostgreSQL now comes as `postgres:16.16-alpine`, which has far fewer known security holes than the image before. It sorts text differently, so the indexes have to be built again. Restoring the backup from step 1 does that. Do not skip this: searches could miss rows, and the same name could be saved twice. NodeLoom is down until step 5 is finished.
 
 Docker Compose:
 
@@ -81,7 +81,7 @@ docker compose ps postgres          # wait until it says healthy
 Kubernetes, with the name that `kubectl get statefulsets -n nodeloom` shows for the database:
 
 ```bash
-kubectl set image -n nodeloom statefulset/<name> postgres=postgres:16-alpine
+kubectl set image -n nodeloom statefulset/<name> postgres=postgres:16.16-alpine
 kubectl rollout status -n nodeloom statefulset/<name>
 ./scripts/restore.sh backups/<backup from step 1> --keep-stopped
 ```
@@ -146,6 +146,12 @@ Kubernetes and Helm: put the old image back with `kubectl set image -n nodeloom 
 | Helm | `git pull`, set both image tags, then the `helm upgrade` command above |
 
 If a download is refused, run `./scripts/registry-login.sh` again, with `--kubernetes` for a cluster.
+
+The updater only starts images that NodeLoom signed for that version (see [Signed images](security.md#signed-images)). If it says the images could not be confirmed, nothing was changed. Write to support@nodeloom.io before you try again by hand.
+
+The updater does not update itself. After a `git pull`, run `docker compose up -d updater` to start the version that `docker-compose.yml` names.
+
+The Kubernetes files and the Helm chart now include [network policies](security.md#network-policies-in-kubernetes). Check that they allow your ingress controller before you apply them.
 
 The updater keeps its last three copies of the database on the same server:
 

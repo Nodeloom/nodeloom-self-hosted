@@ -41,12 +41,13 @@ Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 |---|---|---|
 | `GATEWAY_OPENAI_URL` | `https://api.openai.com` | Where OpenAI calls go |
 | `GATEWAY_ANTHROPIC_URL` | `https://api.anthropic.com` | Where Claude calls go |
+| `GATEWAY_OPENROUTER_URL` | `https://openrouter.ai/api` | How NodeLoom recognizes OpenRouter, and where it reads OpenRouter's model prices. Used only when a team adds OpenRouter as a provider |
 | `GATEWAY_MAX_REQUEST_MEGABYTES` | `32` | Larger requests are refused |
 | `GATEWAY_RESPONSE_TIMEOUT` | `10m` | How long a provider may take to begin answering |
 | `GATEWAY_IDLE_TIMEOUT` | `5m` | How long an answer may pause |
 | `GATEWAY_APPROVAL_VALIDITY` | `24h` | How long a request waits for a decision, and how long an approval can be used |
 | `GATEWAY_APPROVAL_WAIT` | `45s` | How long a tool call is held for a person before the agent is told to try again. Most agents give up after 60 seconds |
-| `GATEWAY_PRIVATE_HOSTS` | empty | Hosts in your own network that tool servers and other AI providers may use: names, separated by commas. Other private addresses are refused |
+| `GATEWAY_PRIVATE_HOSTS` | empty | Hosts in your own network that tool servers and other AI providers may use: names, separated by commas. Other private addresses are refused. For example the host of a LiteLLM server or a model you run yourself. In Kubernetes it also needs a [network policy rule](security.md#network-policies-in-kubernetes) |
 | `GATEWAY_EXTRA_OPENAI_FIELDS`, `GATEWAY_EXTRA_ANTHROPIC_FIELDS` | empty | Request fields that are newer than your NodeLoom version, separated by commas. Unknown fields are refused, because they could get around your limits. Only add fields you have checked |
 
 If you raise the size or a timeout, raise it in the proxy as well: `nginx/locations.conf`, `k8s/ingress.yaml` or `ingress.gatewayAnnotations` in Helm.

@@ -92,8 +92,8 @@ The updater needs to reach `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` 
 To check an image yourself, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```bash
-cosign verify ghcr.io/nodeloom/nodeloom-backend-selfhosted:3.6.5 \
-  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.6.5 \
+cosign verify ghcr.io/nodeloom/nodeloom-backend-selfhosted:3.8.0 \
+  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.8.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -109,7 +109,7 @@ They only work with a network plugin that enforces them, such as Calico or Ciliu
 
 The ingress controller is expected in the namespace `ingress-nginx`. If yours is elsewhere, change `kubernetes.io/metadata.name` in `k8s/networkpolicy.yaml`, or set `networkPolicy.ingressController.namespaceSelector` in Helm. An ingress controller on the host network is not in any namespace: allow the addresses of your nodes instead.
 
-A model or tool server inside your network, or a mail server on another port, needs its own rule. In Helm:
+A model or tool server inside your network, such as a LiteLLM server, or a mail server on another port, needs its own rule, and its host name in `GATEWAY_PRIVATE_HOSTS`. In Helm:
 
 ```yaml
 networkPolicy:

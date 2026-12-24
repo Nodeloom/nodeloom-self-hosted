@@ -44,7 +44,7 @@ The first start takes a few minutes. Then open http://localhost and log in. Use 
 
 - 4 processor cores, 8 GB of memory and 50 GB of disk. The images are built for Intel and AMD processors (linux/amd64).
 - Docker 24 with Compose 2.20, or Kubernetes 1.28, or newer. Helm 3.12 or newer for the chart.
-- Connections out to your AI providers, `ghcr.io` (images) and `backoffice.nodeloom.io` (license check). If a team adds OpenRouter, also `openrouter.ai` for its prices.
+- Connections out to your AI providers, `ghcr.io` (images) and `backoffice.nodeloom.io` (license check). If a team adds OpenRouter, also `openrouter.ai` for its prices. For approvals in Slack, `slack.com` out and Slack in to `/gw/slack/`. For one-click updates, `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev`, to check the signatures.
 
 ## Documentation
 

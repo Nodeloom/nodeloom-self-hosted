@@ -195,6 +195,10 @@ config:
   # is one installation, so never change it. Create with: openssl rand -hex 16
   MACHINE_ID: ""
 
+  # Name of the first person who can log in (ADMIN_EMAIL). Only used while there are no users.
+  ADMIN_FIRST_NAME: "Admin"
+  ADMIN_LAST_NAME: "User"
+
   # License
   DEPLOYMENT_MODE: "SELF_HOSTED"
   LICENSE_VALIDATION_ENABLED: "true"

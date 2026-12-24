@@ -16,6 +16,10 @@ data:
   # The backend refuses to start until this is set; the example value is not accepted.
   MACHINE_ID: "CHANGE_ME"
 
+  # Name of the first person who can log in (ADMIN_EMAIL in secrets.yaml). Only used while there are no users.
+  ADMIN_FIRST_NAME: "Admin"
+  ADMIN_LAST_NAME: "User"
+
   # License
   DEPLOYMENT_MODE: "SELF_HOSTED"
   LICENSE_VALIDATION_ENABLED: "true"

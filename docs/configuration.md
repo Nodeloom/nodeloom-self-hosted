@@ -41,6 +41,7 @@ Optional: `ADMIN_FIRST_NAME` and `ADMIN_LAST_NAME`.
 |---|---|---|
 | `GATEWAY_OPENAI_URL` | `https://api.openai.com` | Where OpenAI calls go |
 | `GATEWAY_ANTHROPIC_URL` | `https://api.anthropic.com` | Where Claude calls go |
+| `GATEWAY_OPENROUTER_URL` | `https://openrouter.ai/api` | How NodeLoom recognizes OpenRouter, and where it reads OpenRouter's model prices. Used only when a team adds OpenRouter as a provider |
 | `GATEWAY_MAX_REQUEST_MEGABYTES` | `32` | Larger requests are refused |
 | `GATEWAY_RESPONSE_TIMEOUT` | `10m` | How long a provider may take to begin answering |
 | `GATEWAY_IDLE_TIMEOUT` | `5m` | How long an answer may pause |

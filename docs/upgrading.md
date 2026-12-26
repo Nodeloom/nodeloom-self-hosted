@@ -132,6 +132,17 @@ docker compose up -d
 
 Kubernetes and Helm: put the old image back with `kubectl set image -n nodeloom statefulset/<name> postgres=pgvector/pgvector:pg16`, wait for it as in step 4, and restore with `--keep-stopped`. Then apply the old files with the old version, or run `helm rollback nodeloom -n nodeloom`.
 
+## Images from backoffice.nodeloom.io
+
+Since 26 December 2026 the images are downloaded from `backoffice.nodeloom.io` with your license key instead of from `ghcr.io`. Installations with older files can't download new versions until they move:
+
+1. `git pull`, to get the new `docker-compose.yml`, Kubernetes files and Helm chart. Keep your `.env` or `my-values.yaml`.
+2. Allow connections out to `backoffice.nodeloom.io` and `pkg-containers.githubusercontent.com`.
+3. Run `./scripts/registry-login.sh`, with `--kubernetes` for a cluster.
+4. Docker Compose: `docker compose pull && docker compose up -d`. This also starts updater 1.1.0, which signs in the new way. Kubernetes files: `kubectl apply -f k8s/`. Helm: the `helm upgrade` command below.
+
+The running version does not change, only where it comes from.
+
 ## Later updates
 
 1. Read the notes of the new version.

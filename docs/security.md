@@ -89,13 +89,17 @@ Every NodeLoom image is signed when it is built, without a stored key (Sigstore)
 
 The updater needs to reach `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for the check. Without them, update by hand as in [Upgrading](upgrading.md).
 
-To check an image yourself, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+To check an image yourself, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), after `./scripts/registry-login.sh`:
 
 ```bash
-cosign verify ghcr.io/nodeloom/nodeloom-backend-selfhosted:3.8.0 \
-  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.8.0 \
+cosign verify backoffice.nodeloom.io/nodeloom/nodeloom-backend-selfhosted:3.8.1 \
+  --certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.8.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+## Downloads
+
+The images are downloaded from `backoffice.nodeloom.io` with your license key. The license is checked at the start of every download, so an ended or withdrawn license can't download new images, and no shared password is ever handed out. Image layers come from `pkg-containers.githubusercontent.com`, through short-lived links that `backoffice.nodeloom.io` gives for each download.
 
 ## Network policies in Kubernetes
 

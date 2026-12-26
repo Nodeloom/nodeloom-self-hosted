@@ -27,7 +27,7 @@ spec:
         - name: nodeloom-registry
       containers:
         - name: backend
-          image: ghcr.io/nodeloom/nodeloom-backend-selfhosted:latest
+          image: backoffice.nodeloom.io/nodeloom/nodeloom-backend-selfhosted:latest
           ports:
             - containerPort: 8080
           # Settings from configmap.yaml and secrets.yaml. Restart after changing them:

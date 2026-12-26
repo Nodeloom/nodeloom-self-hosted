@@ -2,7 +2,7 @@
 
 # Global settings
 global:
-  imageRegistry: ghcr.io/nodeloom
+  imageRegistry: backoffice.nodeloom.io/nodeloom
   # Made by ./scripts/registry-login.sh --kubernetes
   imagePullSecrets:
     - name: nodeloom-registry

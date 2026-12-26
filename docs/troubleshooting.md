@@ -30,6 +30,10 @@ With Helm, the deployment is called `nodeloom-backend`.
 
 `denied` or `unauthorized` from Docker, or `ImagePullBackOff` in Kubernetes, means that the download is locked. Run `./scripts/registry-login.sh`, with `--kubernetes` for a cluster. It says what is wrong if the license key is not accepted.
 
+`denied: License has expired` or `denied: License has been revoked` means just that. Write to support@nodeloom.io. Images you already downloaded keep running.
+
+If the files are from before 26 December 2026, images still came from `ghcr.io`, and the script answers `410`. Get the new files with `git pull`, then follow [Images from backoffice.nodeloom.io](upgrading.md#images-from-backofficenodeloomio).
+
 ## Logging in does not work
 
 - With plain HTTP, `APP_COOKIE_SECURE` must be `false`. With HTTPS it must be `true`.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Unlocks the download of the NodeLoom images with your license key.
+# Unlocks the download of the NodeLoom images with your license key, from backoffice.nodeloom.io.
 #   ./scripts/registry-login.sh                for Docker Compose, on this server
 #   ./scripts/registry-login.sh --kubernetes   for Kubernetes and Helm, as the secret nodeloom-registry
 # The key comes from NODELOOM_LICENSE_KEY, then from .env. If it is in neither, the script asks for it.
@@ -22,29 +22,32 @@ if [ -z "$KEY" ] && [ -t 0 ]; then FROM="what you typed"; read -r -s -p "License
 
 echo "Using the license key from $FROM."
 
-# The key goes through standard input, so other users of this server can't see it in the process list
-ANSWER=$(printf '{"licenseKey":"%s"}' "$KEY" | curl -sS --max-time 30 -w '\n%{http_code}' \
-    -H 'Content-Type: application/json' --data-binary @- https://backoffice.nodeloom.io/api/registry/auth) \
-    || die "backoffice.nodeloom.io can't be reached from here."
+# NodeLoom's own registry. It checks the license at every download, so a license that ends stops downloading.
+REGISTRY_URL="${NODELOOM_REGISTRY_URL:-https://backoffice.nodeloom.io}"   # only changed for tests
+HOST="${REGISTRY_URL#*://}"
+
+# Ask once for a token, to say what is wrong before Docker gives a short error.
+# The key goes through standard input, so other users of this server can't see it in the process list.
+ANSWER=$(printf 'user = "license:%s"\n' "$KEY" | curl -sS --max-time 30 -K - -w '\n%{http_code}' "$REGISTRY_URL/api/registry/token?service=$HOST") \
+    || die "$HOST can't be reached from here."
 CODE="${ANSWER##*$'\n'}"
+REASON=$(printf %s "$ANSWER" | sed -n 's/.*"message" *: *"\([^"]*\)".*/\1/p' | head -1)
 case "$CODE" in
     200) ;;
     401) die "The license key is not known. Check it for typing mistakes." ;;
-    403) die "The license has ended or was withdrawn. Write to support@nodeloom.io." ;;
+    403) die "${REASON:-The license has ended or was withdrawn}. Write to support@nodeloom.io." ;;
     429) die "Too many tries. Wait 15 minutes and try again." ;;
     *) die "The license server answered $CODE. Try again later, or write to support@nodeloom.io." ;;
 esac
-TOKEN=$(printf %s "$ANSWER" | sed -n 's/.*"token" *: *"\([^"]*\)".*/\1/p')
-[ -n "$TOKEN" ] || die "The license server sent no access. Write to support@nodeloom.io."
 
 if [ "$TARGET" = docker ]; then
-    printf %s "$TOKEN" | docker login ghcr.io -u nodeloom --password-stdin >/dev/null || die "ghcr.io refused the access. Write to support@nodeloom.io."
+    printf %s "$KEY" | docker login "$HOST" -u license --password-stdin >/dev/null || die "Docker could not sign in to $HOST. Write to support@nodeloom.io."
     echo "Done. This server can now download NodeLoom."
 else
     kubectl get namespace "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE" >/dev/null
     encode() { base64 | tr -d '\n'; }
-    LOGIN=$(printf 'nodeloom:%s' "$TOKEN" | encode)
-    CONFIG=$(printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$LOGIN" | encode)
+    LOGIN=$(printf 'license:%s' "$KEY" | encode)
+    CONFIG=$(printf '{"auths":{"%s":{"auth":"%s"}}}' "$HOST" "$LOGIN" | encode)
     printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"nodeloom-registry","namespace":"%s"},"type":"kubernetes.io/dockerconfigjson","data":{".dockerconfigjson":"%s"}}' \
         "$NAMESPACE" "$CONFIG" | kubectl apply -f - >/dev/null || die "The secret could not be saved."
     echo "Done. The cluster can now download NodeLoom, with the secret nodeloom-registry."

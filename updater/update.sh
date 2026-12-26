@@ -14,6 +14,7 @@ set -euo pipefail
 #   - Compose file mounted at /compose/docker-compose.yml
 #   - .env file mounted at /compose/.env
 #   - COMPOSE_PROJECT_NAME, so that it updates the running containers instead of creating new ones
+#   - Access to backoffice.nodeloom.io and pkg-containers.githubusercontent.com, to download the images
 #   - Access to the Sigstore servers (rekor.sigstore.dev, tuf-repo-cdn.sigstore.dev), to check signatures
 
 UPDATES_DIR="/updates"
@@ -22,7 +23,7 @@ STATUS_FILE="${UPDATES_DIR}/update-status.json"
 COMPOSE_FILE="/compose/docker-compose.yml"
 ENV_FILE="/compose/.env"
 
-REGISTRY="${REGISTRY:-ghcr.io/nodeloom}"
+REGISTRY="${REGISTRY:-backoffice.nodeloom.io/nodeloom}"
 BACKEND_IMAGE="${REGISTRY}/nodeloom-backend-selfhosted"
 FRONTEND_IMAGE="${REGISTRY}/nodeloom-frontend-selfhosted"
 
@@ -67,16 +68,14 @@ verify_image() {
     fi
 }
 
-# The images are only for customers. The license key in .env unlocks them.
+# The images are only for customers. Docker signs in to NodeLoom's registry with the license key in .env, and the
+# license is checked again at every download.
 registry_login() {
-    case "${REGISTRY}" in ghcr.io/nodeloom) ;; *) return 0 ;; esac   # Your own copy of the images
-    local key token
+    case "${REGISTRY}" in backoffice.nodeloom.io/nodeloom) ;; *) return 0 ;; esac   # Your own copy of the images
+    local key
     key="$(sed -n 's/^NODELOOM_LICENSE_KEY=//p' "${ENV_FILE}" | tail -1 | tr -d "\"' \r")"
-    token="$(jq -n --arg key "${key}" '{licenseKey: $key}' \
-        | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- https://backoffice.nodeloom.io/api/registry/auth \
-        | jq -r '.token // empty')" || return 1
-    [ -n "${token}" ] || return 1
-    printf %s "${token}" | docker login ghcr.io -u nodeloom --password-stdin >/dev/null
+    [[ "${key}" =~ ^[A-Za-z0-9-]+$ ]] || return 1
+    printf %s "${key}" | docker login backoffice.nodeloom.io -u license --password-stdin >/dev/null
 }
 
 log() {

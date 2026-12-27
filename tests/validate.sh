@@ -74,14 +74,14 @@ GOOD='{"token":"nlr1.a.b","access_token":"nlr1.a.b","expires_in":300}'
 login 200 "$GOOD" >/dev/null && fail "Works without a license key" || pass "Refuses to run without a license key"
 sed 's/^NODELOOM_LICENSE_KEY=.*/NODELOOM_LICENSE_KEY=NL-TEST0-TEST0-TEST0-TEST0/' "$WORK/env/.env" > "$WORK/next" && cp "$WORK/next" "$WORK/env/.env"
 login 200 "$GOOD" >/dev/null && [ "$(cat "$WORK/seen/curl-body")" = 'user = "license:NL-TEST0-TEST0-TEST0-TEST0"' ] && [ "$(cat "$WORK/seen/docker-in")" = NL-TEST0-TEST0-TEST0-TEST0 ] \
-    && grep -q 'login backoffice.nodeloom.io -u license --password-stdin' "$WORK/seen/docker-args" \
-    && grep -q 'https://backoffice.nodeloom.io/api/registry/token?service=backoffice.nodeloom.io' "$WORK/seen/curl-args" \
-    && pass "The license key signs Docker in to backoffice.nodeloom.io" || fail "Docker was not signed in"
+    && grep -q 'login registry.nodeloom.io -u license --password-stdin' "$WORK/seen/docker-args" \
+    && grep -q 'https://registry.nodeloom.io/api/registry/token?service=registry.nodeloom.io' "$WORK/seen/curl-args" \
+    && pass "The license key signs Docker in to registry.nodeloom.io" || fail "Docker was not signed in"
 case "$(login 200 "$GOOD")" in *"from the file .env"*) true ;; *) false ;; esac && pass "It says which license key it uses" || fail "It does not say which license key it uses"
 empty "The key is not in the process list" "$(grep -E 'TEST0' "$WORK/seen/curl-args" "$WORK/seen/docker-args")"
 login 200 "$GOOD" --kubernetes >/dev/null
 CONFIG="$(sed 's/.*dockerconfigjson":"\([^"]*\)".*/\1/' "$WORK/seen/kubectl-in" | base64 -d)"
-case "$CONFIG" in *'"backoffice.nodeloom.io"'*) true ;; *) false ;; esac \
+case "$CONFIG" in *'"registry.nodeloom.io"'*) true ;; *) false ;; esac \
     && [ "$(printf %s "$CONFIG" | sed 's/.*"auth":"\([^"]*\)".*/\1/' | base64 -d)" = license:NL-TEST0-TEST0-TEST0-TEST0 ] \
     && pass "The license key makes the Kubernetes secret" || fail "The Kubernetes secret is wrong"
 for code in 401 403 429 503; do
@@ -91,9 +91,11 @@ case "$(login 403 '{"errors":[{"code":"DENIED","message":"License has expired"}]
     && pass "The reason for a refused license is shown" || fail "The reason for a refused license is not shown"
 if command -v jq >/dev/null; then
     sed -n '/^registry_login() {/,/^}/p' updater/update.sh > "$WORK/login.sh"
-    updater_login() { rm -f "$WORK/seen/"*; PATH="$WORK/bin:$PATH" SEEN="$WORK/seen" REGISTRY="${1:-backoffice.nodeloom.io/nodeloom}" ENV_FILE="$WORK/env/.env" bash -c "set -euo pipefail; . '$WORK/login.sh'; if registry_login; then exit 0; else exit 1; fi" 2>/dev/null; }
-    updater_login && [ "$(cat "$WORK/seen/docker-in")" = NL-TEST0-TEST0-TEST0-TEST0 ] && grep -q 'login backoffice.nodeloom.io -u license' "$WORK/seen/docker-args" \
+    updater_login() { rm -f "$WORK/seen/"*; PATH="$WORK/bin:$PATH" SEEN="$WORK/seen" REGISTRY="${1:-registry.nodeloom.io/nodeloom}" ENV_FILE="$WORK/env/.env" bash -c "set -euo pipefail; . '$WORK/login.sh'; if registry_login; then exit 0; else exit 1; fi" 2>/dev/null; }
+    updater_login && [ "$(cat "$WORK/seen/docker-in")" = NL-TEST0-TEST0-TEST0-TEST0 ] && grep -q 'login registry.nodeloom.io -u license' "$WORK/seen/docker-args" \
         && pass "The updater signs in with the license key too" || fail "The updater does not sign in"
+    updater_login backoffice.nodeloom.io/nodeloom && grep -q 'login backoffice.nodeloom.io -u license' "$WORK/seen/docker-args" \
+        && pass "The updater signs in to the address of older files too" || fail "The updater does not sign in to the address of older files"
     updater_login registry.example.com/mirror && [ ! -e "$WORK/seen/docker-args" ] && pass "The updater leaves your own copy of the images alone" || fail "The updater signs in to your own copy"
     cp "$WORK/env/.env" "$WORK/env.keep"; sed 's/^NODELOOM_LICENSE_KEY=.*/NODELOOM_LICENSE_KEY=/' "$WORK/env.keep" > "$WORK/env/.env"
     updater_login && fail "The updater signs in without a license key" || pass "The updater stops without a license key"
@@ -108,7 +110,7 @@ section "Updater"
 if command -v jq >/dev/null; then
     # The functions of update.sh, without its loop
     sed -n '/^readonly SIGNER_/p; /^write_status() {/,/^}/p; /^valid_version() {/,/^}/p; /^verify_image() {/,/^}/p; /^log() {/,/^}/p' updater/update.sh > "$WORK/updater.sh"
-    updater() { bash -c "set -euo pipefail; STATUS_FILE='$WORK/status.json'; REGISTRY=backoffice.nodeloom.io/nodeloom; . '$WORK/updater.sh'; $1" 2>&1; }
+    updater() { bash -c "set -euo pipefail; STATUS_FILE='$WORK/status.json'; REGISTRY=registry.nodeloom.io/nodeloom; . '$WORK/updater.sh'; $1" 2>&1; }
     updater 'write_status FAILED "Version \"1.0\"
 next line \\ end"' >/dev/null
     [ "$(jq -r .message "$WORK/status.json" 2>/dev/null)" = 'Version "1.0"
@@ -124,7 +126,7 @@ evil'; do
     printf '#!/bin/bash\nprintf "%%s\\n" $DIGESTS\n' > "$WORK/ubin/docker"
     printf '#!/bin/bash\necho "$*" >> "$SEEN/cosign-args"; exit "${COSIGN_EXIT:-0}"\n' > "$WORK/ubin/cosign"
     chmod +x "$WORK/ubin/"*
-    IMG=backoffice.nodeloom.io/nodeloom/nodeloom-backend-selfhosted
+    IMG=registry.nodeloom.io/nodeloom/nodeloom-backend-selfhosted
     verify() { rm -f "$WORK/seen/"*; PATH="$WORK/ubin:$PATH" SEEN="$WORK/seen" DIGESTS="$1" COSIGN_EXIT="$2" updater "verify_image $IMG 3.6.4" >/dev/null; }
     verify "$IMG@sha256:abc" 0 && grep -q "certificate-identity https://github.com/Nodeloom/nodeloom/.github/workflows/release.yml@refs/tags/v3.6.4 --certificate-oidc-issuer https://token.actions.githubusercontent.com $IMG@sha256:abc" "$WORK/seen/cosign-args" \
         && pass "The updater checks the signature of the pulled image for that very version" || fail "The updater does not check the signature as expected" "$(cat "$WORK/seen/cosign-args" 2>&1)"
@@ -144,15 +146,15 @@ grep -qE 'github.com/sigstore/cosign/v[0-9]+/cmd/cosign@\$\{COSIGN_VERSION\}' $D
     && pass "cosign is built from a fixed release" || fail "cosign is not built from a fixed release"
 grep -q 'CGO_ENABLED=0' $D && grep -q 'GOTOOLCHAIN=local' $D && pass "cosign is built with the pinned Go, without cgo" || fail "cosign may be built with another Go or with cgo"
 version="$(cat updater/VERSION)"
-check "docker-compose.yml starts updater $version" grep -q "image: backoffice.nodeloom.io/nodeloom/nodeloom-updater:$version\$" docker-compose.yml
-empty "Every NodeLoom image comes from backoffice.nodeloom.io" "$(grep -hE '^[[:space:]]*(- )?image(Registry)?:' docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml | grep -i nodeloom | grep -v 'backoffice.nodeloom.io/nodeloom')"
+check "docker-compose.yml starts updater $version" grep -q "image: registry.nodeloom.io/nodeloom/nodeloom-updater:$version\$" docker-compose.yml
+empty "Every NodeLoom image comes from registry.nodeloom.io" "$(grep -hE '^[[:space:]]*(- )?image(Registry)?:' docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml | grep -i nodeloom | grep -v 'registry.nodeloom.io/nodeloom')"
 
 # -------------------------------------------------------------------------------------------------
 section "Supply chain"
 empty "Every action is pinned to a commit" "$(grep -rhE '^[[:space:]]*(- )?uses:' .github/workflows | grep -vE '@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$')"
 check "Dependabot keeps the actions current" grep -q 'package-ecosystem: github-actions' .github/dependabot.yml
 check "The updater image is signed" grep -q 'cosign sign --yes' .github/workflows/updater-image.yml
-empty "PostgreSQL, Redis, nginx and the updater have fixed versions" "$(grep -hE '^[[:space:]]*(- )?image:' docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml | grep -E 'image: (postgres|redis|nginx|backoffice.nodeloom.io/nodeloom/nodeloom-updater)' | grep -vE ':[0-9]+\.[0-9]+(\.[0-9]+)?(-alpine)?$')"
+empty "PostgreSQL, Redis, nginx and the updater have fixed versions" "$(grep -hE '^[[:space:]]*(- )?image:' docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml | grep -E 'image: (postgres|redis|nginx|registry.nodeloom.io/nodeloom/nodeloom-updater)' | grep -vE ':[0-9]+\.[0-9]+(\.[0-9]+)?(-alpine)?$')"
 
 # -------------------------------------------------------------------------------------------------
 section "Docker Compose"

@@ -20,7 +20,7 @@ docker compose up -d
 docker compose ps
 ```
 
-The NodeLoom images are only for customers. The script checks your license key and signs Docker in to `backoffice.nodeloom.io` with it, where the images are downloaded from. The license is checked again at every download. Run the script again if you get a new license key.
+The NodeLoom images are only for customers. The script checks your license key and signs Docker in to `registry.nodeloom.io` with it, where the images are downloaded from. The license is checked again at every download. Run the script again if you get a new license key.
 
 Wait until the backend is `healthy`, then open your address. The included nginx answers on ports 80 and 443. The database, Redis, the backend and the web app can't be reached from other computers directly.
 

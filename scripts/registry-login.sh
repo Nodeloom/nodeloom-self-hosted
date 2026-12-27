@@ -1,5 +1,5 @@
 #!/bin/bash
-# Unlocks the download of the NodeLoom images with your license key, from backoffice.nodeloom.io.
+# Unlocks the download of the NodeLoom images with your license key, from registry.nodeloom.io.
 #   ./scripts/registry-login.sh                for Docker Compose, on this server
 #   ./scripts/registry-login.sh --kubernetes   for Kubernetes and Helm, as the secret nodeloom-registry
 # The key comes from NODELOOM_LICENSE_KEY, then from .env. If it is in neither, the script asks for it.
@@ -23,7 +23,7 @@ if [ -z "$KEY" ] && [ -t 0 ]; then FROM="what you typed"; read -r -s -p "License
 echo "Using the license key from $FROM."
 
 # NodeLoom's own registry. It checks the license at every download, so a license that ends stops downloading.
-REGISTRY_URL="${NODELOOM_REGISTRY_URL:-https://backoffice.nodeloom.io}"   # only changed for tests
+REGISTRY_URL="${NODELOOM_REGISTRY_URL:-https://registry.nodeloom.io}"   # only changed for tests
 HOST="${REGISTRY_URL#*://}"
 
 # Ask once for a token, to say what is wrong before Docker gives a short error.

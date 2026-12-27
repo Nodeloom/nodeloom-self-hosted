@@ -1,7 +1,7 @@
 name: Updater image
 
 # Builds ghcr.io/nodeloom/nodeloom-updater, which docker-compose.yml starts for updates from the settings page.
-# Customers download it through backoffice.nodeloom.io, which reads it from ghcr.io for them.
+# Customers download it through registry.nodeloom.io, which reads it from ghcr.io for them.
 # The version comes from updater/VERSION. A released version is never built again: raise it to release.
 on:
   push:
@@ -39,7 +39,7 @@ jobs:
         run: |
           version="$(tr -d '[:space:]' < updater/VERSION)"
           [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "updater/VERSION must be X.Y.Z, not '${version}'"; exit 1; }
-          grep -q "image: backoffice.nodeloom.io/nodeloom/nodeloom-updater:${version}$" docker-compose.yml \
+          grep -q "image: registry.nodeloom.io/nodeloom/nodeloom-updater:${version}$" docker-compose.yml \
             || { echo "docker-compose.yml must start nodeloom-updater:${version}"; exit 1; }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

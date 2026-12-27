@@ -135,7 +135,14 @@ else skip "Updater functions (need jq)"; fi
 grep -q 'verify_image "${BACKEND_IMAGE}"' updater/update.sh && grep -q 'verify_image "${FRONTEND_IMAGE}"' updater/update.sh \
     && [ "$(grep -n 'verify_image "${BACKEND_IMAGE}"' updater/update.sh | cut -d: -f1)" -lt "$(grep -n 'docker compose -f' updater/update.sh | cut -d: -f1)" ] \
     && pass "Both images are checked before anything restarts" || fail "The images are not checked before the restart"
-grep -q 'sha256sum -c' updater/Dockerfile && pass "cosign is checked against its checksum" || fail "cosign is not checked against its checksum"
+# cosign is built from source: Go's checksum database must stay on, the Go image pinned, and cgo off
+D=updater/Dockerfile
+grep -q 'GOSUMDB=sum.golang.org' $D && ! grep -qE 'GONOSUMDB|GONOSUMCHECK|GOFLAGS=[^ ]*-mod=mod|GOSUMDB=off|GOINSECURE|GOPRIVATE' $D \
+    && pass "cosign's source is checked against Go's checksum database" || fail "cosign's source is not checked against Go's checksum database"
+grep -qE '^FROM .*golang:[0-9.]+-alpine[0-9.]*@sha256:[0-9a-f]{64} AS cosign' $D && pass "The Go image that builds cosign is pinned by digest" || fail "The Go image that builds cosign is not pinned by digest"
+grep -qE 'github.com/sigstore/cosign/v[0-9]+/cmd/cosign@\$\{COSIGN_VERSION\}' $D && grep -qE '^ARG COSIGN_VERSION=v[0-9]+\.[0-9]+\.[0-9]+$' $D \
+    && pass "cosign is built from a fixed release" || fail "cosign is not built from a fixed release"
+grep -q 'CGO_ENABLED=0' $D && grep -q 'GOTOOLCHAIN=local' $D && pass "cosign is built with the pinned Go, without cgo" || fail "cosign may be built with another Go or with cgo"
 version="$(cat updater/VERSION)"
 check "docker-compose.yml starts updater $version" grep -q "image: backoffice.nodeloom.io/nodeloom/nodeloom-updater:$version\$" docker-compose.yml
 empty "Every NodeLoom image comes from backoffice.nodeloom.io" "$(grep -hE '^[[:space:]]*(- )?image(Registry)?:' docker-compose.yml k8s/*.yaml helm/nodeloom/values.yaml | grep -i nodeloom | grep -v 'backoffice.nodeloom.io/nodeloom')"

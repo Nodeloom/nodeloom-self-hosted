@@ -85,7 +85,7 @@ The updater only starts [signed images](#signed-images). `docker-compose.yml` na
 
 ## Signed images
 
-Every NodeLoom image is signed when it is built, without a stored key (Sigstore). Before the updater starts a new version, it checks that the backend and the web app were signed by the NodeLoom release of exactly that version. If the check fails, nothing is changed and the images are removed again. The updater image itself is signed the same way.
+Every NodeLoom image is signed when it is built, without a stored key (Sigstore). Before the updater starts a new version, it checks that the backend and the web app were signed by the NodeLoom release of exactly that version. If the check fails, nothing is changed and the images are removed again. The updater image itself is signed the same way. Its copy of cosign is built from cosign's published source with a current Go, checked against Go's public checksum database (sum.golang.org), so Go's security fixes don't wait for a cosign release.
 
 The updater needs to reach `rekor.sigstore.dev` and `tuf-repo-cdn.sigstore.dev` for the check. Without them, update by hand as in [Upgrading](upgrading.md).
 

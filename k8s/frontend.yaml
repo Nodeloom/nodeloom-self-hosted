@@ -24,7 +24,7 @@ spec:
         - name: nodeloom-registry
       containers:
         - name: frontend
-          image: backoffice.nodeloom.io/nodeloom/nodeloom-frontend-selfhosted:latest
+          image: registry.nodeloom.io/nodeloom/nodeloom-frontend-selfhosted:latest
           ports:
             - containerPort: 3000
           env:

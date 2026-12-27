@@ -34,4 +34,4 @@ updates:
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
       # Released from this repository together with updater/VERSION
-      - dependency-name: backoffice.nodeloom.io/nodeloom/nodeloom-updater
+      - dependency-name: registry.nodeloom.io/nodeloom/nodeloom-updater

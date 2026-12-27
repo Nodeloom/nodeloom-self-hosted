@@ -139,7 +139,7 @@ Since 26 December 2026 the images are downloaded from `backoffice.nodeloom.io` w
 1. `git pull`, to get the new `docker-compose.yml`, Kubernetes files and Helm chart. Keep your `.env` or `my-values.yaml`.
 2. Allow connections out to `backoffice.nodeloom.io` and `pkg-containers.githubusercontent.com`.
 3. Run `./scripts/registry-login.sh`, with `--kubernetes` for a cluster.
-4. Docker Compose: `docker compose pull && docker compose up -d`. This also starts updater 1.1.0, which signs in the new way. Kubernetes files: `kubectl apply -f k8s/`. Helm: the `helm upgrade` command below.
+4. Docker Compose: `docker compose pull && docker compose up -d`. This also starts updater 1.1.1 or later, which signs in the new way. Kubernetes files: `kubectl apply -f k8s/`. Helm: the `helm upgrade` command below.
 
 The running version does not change, only where it comes from.
 

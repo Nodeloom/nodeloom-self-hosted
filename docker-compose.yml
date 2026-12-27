@@ -178,7 +178,7 @@ services:
   # Installs updates started from the web app. It needs the Docker socket, which gives it full
   # control of this server. Remove this service if you would rather update by hand.
   updater:
-    image: backoffice.nodeloom.io/nodeloom/nodeloom-updater:1.1.0
+    image: backoffice.nodeloom.io/nodeloom/nodeloom-updater:1.1.1
     container_name: nodeloom-updater
     restart: unless-stopped
     environment:

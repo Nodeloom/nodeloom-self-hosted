@@ -5,7 +5,7 @@
 # Docker is used for the checks that need nginx, Helm or Compose. They run in their own throwaway
 # containers. Without Docker they are skipped, and skipped checks are listed at the end.
 # NODELOOM_SOURCE: folder with the NodeLoom source code, to check that every setting really exists
-# (default: ../agenthero, skipped if it is not there).
+# (default: ../nodeloom, skipped if it is not there).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
@@ -14,7 +14,7 @@ HELM_IMAGE=alpine/helm:3.16.3
 # The same nginx the customers run
 NGINX_IMAGE="$(sed -n 's/^ *image: \(nginx:.*\)$/\1/p' docker-compose.yml)"
 KUBECONFORM_IMAGE=ghcr.io/yannh/kubeconform:v0.6.7
-SOURCE="${NODELOOM_SOURCE:-$REPO/../agenthero}"
+SOURCE="${NODELOOM_SOURCE:-$REPO/../nodeloom}"
 
 PASSED=0 FAILED=0 SKIPPED=0
 pass() { PASSED=$((PASSED + 1)); echo "  ok    $1"; }
@@ -323,6 +323,7 @@ section "Retired features are gone"
 FILES="README.md docs .env.example docker-compose.yml nginx k8s helm scripts updater"
 RETIRED='SANDBOX_|_CLIENT_ID|_CLIENT_SECRET|OPENAI_API_KEY|ANTHROPIC_API_KEY|GOOGLE_AI_API_KEY|AZURE_OPENAI|SHOPIFY|NEXT_PUBLIC_|PUBLIC_API_URL|STRIPE_|EBPF|/ws\b|/widget|upstream-hash-by|websocket|docker-compose (up|down|pull|logs|exec)'
 empty "No retired settings or paths" "$(grep -rniE "$RETIRED" $FILES)"
+empty "Only the NodeLoom name, never the old one" "$(grep -rniE 'agent[-_ ]?hero' --exclude-dir=.git --exclude=validate.sh .)"
 empty "Workflows are only mentioned in the upgrade guide" "$(grep -rniE 'workflow|widget|marketplace|playbook' $FILES | grep -v '^docs/upgrading.md' | grep -vE '\.github/workflows/|SIGNER_WORKFLOW')"
 
 # -------------------------------------------------------------------------------------------------
